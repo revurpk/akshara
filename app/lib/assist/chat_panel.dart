@@ -1,104 +1,22 @@
 // The AI chat: a conversation with a model running in Ollama on this
 // computer. Answers come back as Markdown and can become a new Writer
-// document or be inserted into the open one.
+// document or be inserted into the open one. The chats themselves (and
+// saving them) are in chat_store.dart; the panel also lists them, to switch
+// between, search, rename and delete them.
 
-import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/file_dialog.dart';
 import '../core/fonts.dart';
+import '../core/look.dart';
 import '../core/native.dart';
 import '../l10n/l10n.dart';
 import 'assist_settings.dart';
+import 'chat_store.dart';
 import 'voice_button.dart';
-
-class ChatMessage {
-  ChatMessage(this.role, this.text, {this.error});
-
-  final String role; // 'user' or 'assistant'
-  String text;
-  String? error;
-}
-
-/// The conversation, shared by every chat panel.
-class ChatSession extends ChangeNotifier {
-  ChatSession._();
-
-  static final ChatSession instance = ChatSession._();
-
-  final List<ChatMessage> messages = [];
-  int? _job;
-  Timer? _poll;
-
-  bool get busy => _job != null;
-
-  void clear() {
-    stop();
-    messages.clear();
-    notifyListeners();
-  }
-
-  void send(String text) {
-    final s = AssistSettings.instance;
-    if (busy || text.trim().isEmpty) return;
-    messages.add(ChatMessage('user', text.trim()));
-    final history = [
-      for (final m in messages)
-        if (m.error == null && m.text.isNotEmpty) {'role': m.role, 'content': m.text},
-    ];
-    final reply = ChatMessage('assistant', '');
-    messages.add(reply);
-    final model = s.aiModel;
-    if (model == null) {
-      reply.error = t('Choose a model in Voice and AI settings first.');
-      notifyListeners();
-      return;
-    }
-    try {
-      final r = core({'op': 'ai.chat', 'url': s.aiUrl, 'model': model, 'messages': history}) as Map<String, dynamic>;
-      _job = r['job'] as int;
-      _poll = Timer.periodic(const Duration(milliseconds: 120), (_) => _tick(reply));
-    } on CoreError catch (e) {
-      reply.error = e.message;
-    }
-    notifyListeners();
-  }
-
-  void _tick(ChatMessage reply) {
-    final job = _job;
-    if (job == null) return;
-    try {
-      final r = core({'op': 'ai.poll', 'job': job}) as Map<String, dynamic>;
-      reply.text = r['text'] as String;
-      if (r['done'] == true) {
-        reply.error = r['error'] as String?;
-        _finish();
-      }
-    } on CoreError catch (e) {
-      reply.error = e.message;
-      _finish();
-    }
-    notifyListeners();
-  }
-
-  void _finish() {
-    _poll?.cancel();
-    _poll = null;
-    _job = null;
-  }
-
-  void stop() {
-    final job = _job;
-    if (job != null) {
-      try {
-        core({'op': 'ai.cancel', 'job': job});
-      } catch (_) {}
-    }
-    _finish();
-    notifyListeners();
-  }
-}
 
 class ChatPanel extends StatefulWidget {
   const ChatPanel({super.key, required this.onNewDocument, this.onInsert, this.onClose});
@@ -119,21 +37,34 @@ class _ChatPanelState extends State<ChatPanel> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _focus = FocusNode();
-  final session = ChatSession.instance;
+  final _search = TextEditingController();
+  final store = ChatStore.instance;
   final settings = AssistSettings.instance;
+
+  // Whether the list of chats is shown instead of the open chat.
+  bool _showList = false;
+
+  // The chat and revision last shown, to scroll only when they change.
+  ChatSession? _shown;
+  int _shownRevision = -1;
+
+  ChatSession get session => store.current;
 
   @override
   void initState() {
     super.initState();
-    session.addListener(_changed);
+    _shown = session;
+    _shownRevision = session.revision;
+    store.addListener(_changed);
     settings.addListener(_changed);
   }
 
   @override
   void dispose() {
-    session.removeListener(_changed);
+    store.removeListener(_changed);
     settings.removeListener(_changed);
     _input.dispose();
+    _search.dispose();
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
@@ -142,6 +73,14 @@ class _ChatPanelState extends State<ChatPanel> {
   void _changed() {
     if (!mounted) return;
     setState(() {});
+    // Another chat's answer must not scroll this one.
+    if (identical(_shown, session) && _shownRevision == session.revision) return;
+    _shown = session;
+    _shownRevision = session.revision;
+    _scrollToEnd();
+  }
+
+  void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
     });
@@ -151,7 +90,7 @@ class _ChatPanelState extends State<ChatPanel> {
     final text = _input.text;
     if (text.trim().isEmpty || session.busy) return;
     _input.clear();
-    session.send(text);
+    store.send(text);
     _focus.requestFocus();
   }
 
@@ -164,9 +103,62 @@ class _ChatPanelState extends State<ChatPanel> {
     }
   }
 
+  void _newChat() {
+    store.newChat();
+    setState(() => _showList = false);
+    _focus.requestFocus();
+  }
+
+  void _open(ChatSession chat) {
+    store.open(chat);
+    setState(() => _showList = false);
+    _scrollToEnd();
+    _focus.requestFocus();
+  }
+
+  Future<void> _rename(ChatSession chat) async {
+    final name = await askText(context, t('Rename chat'), initial: chat.title);
+    if (name != null && name != chat.title) store.rename(chat, name);
+  }
+
+  Future<void> _delete(ChatSession chat) => _confirmDelete(
+        title: t('Delete this chat?'),
+        message: t('"{title}" will be deleted. This cannot be undone.', {'title': chat.title}),
+        action: t('Delete'),
+        delete: () => store.delete(chat),
+      );
+
+  Future<void> _deleteAll() => _confirmDelete(
+        title: t('Delete all chats?'),
+        message: t('All chats and their saved copies will be deleted. This cannot be undone.'),
+        action: t('Delete all'),
+        delete: store.deleteAll,
+      );
+
+  Future<void> _confirmDelete({
+    required String title,
+    required String message,
+    required String action,
+    required void Function() delete,
+  }) async {
+    final sure = await showChoice<bool>(
+      context,
+      title: title,
+      message: message,
+      choices: [DialogChoice(t('Cancel'), false, primary: true), DialogChoice(action, true, destructive: true)],
+    );
+    if (sure != true) return;
+    try {
+      delete();
+    } on FileSystemException catch (e) {
+      if (mounted) await showError(context, t('The chat could not be deleted'), e.osError?.message ?? e.message);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final showList = _showList && settings.aiEnabled;
     return Material(
       color: theme.colorScheme.surfaceContainerLow,
       child: Column(
@@ -179,21 +171,50 @@ class _ChatPanelState extends State<ChatPanel> {
                 Icon(Icons.auto_awesome_outlined, size: 20, color: theme.colorScheme.primary),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    settings.aiModel == null ? t('AI chat') : '${t('AI chat')} · ${settings.aiModel}',
-                    style: theme.textTheme.titleSmall,
-                    overflow: TextOverflow.ellipsis,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        showList ? t('Chats') : (session.messages.isEmpty ? t('AI chat') : session.title),
+                        style: theme.textTheme.titleSmall?.copyWith(fontFamilyFallback: indicFallback),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (settings.aiModel != null)
+                        Text(settings.aiModel!, style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ],
                   ),
                 ),
-                IconButton(tooltip: t('New chat'), icon: const Icon(Icons.add_comment_outlined), onPressed: session.messages.isEmpty ? null : session.clear),
+                if (settings.aiEnabled)
+                  IconButton(
+                    tooltip: showList ? t('Back to the chat') : t('Chats'),
+                    icon: Icon(showList ? Icons.chat_outlined : Icons.history),
+                    onPressed: () {
+                      setState(() => _showList = !_showList);
+                      if (!_showList) _scrollToEnd();
+                    },
+                  ),
+                IconButton(
+                  tooltip: t('New chat'),
+                  icon: const Icon(Icons.add_comment_outlined),
+                  onPressed: session.messages.isEmpty && !showList ? null : _newChat,
+                ),
                 IconButton(tooltip: t('Voice and AI settings…'), icon: const Icon(Icons.tune), onPressed: () => showAssistSettings(context)),
                 if (widget.onClose != null) IconButton(tooltip: t('Close'), icon: const Icon(Icons.close), onPressed: widget.onClose),
               ],
             ),
           ),
           const Divider(height: 1),
-          Expanded(child: settings.aiEnabled ? _conversation(theme) : _off(theme)),
-          if (settings.aiEnabled) ...[const Divider(height: 1), _composer(theme)],
+          if (store.saveError != null)
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text(
+                t('The chat could not be saved: {error}', {'error': store.saveError}),
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ),
+          Expanded(child: showList ? _list(theme) : (settings.aiEnabled ? _conversation(theme) : _off(theme))),
+          if (settings.aiEnabled && !showList) ...[const Divider(height: 1), _composer(theme)],
         ],
       ),
     );
@@ -217,6 +238,76 @@ class _ChatPanelState extends State<ChatPanel> {
           ),
         ),
       );
+
+  Widget _list(ThemeData theme) {
+    final all = store.sessions;
+    final found = all.where((c) => c.matches(_search.text)).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: TextField(
+            controller: _search,
+            style: const TextStyle(fontFamilyFallback: indicFallback),
+            decoration: InputDecoration(
+              hintText: t('Search chats'),
+              prefixIcon: const Icon(Icons.search),
+              border: const OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        Expanded(
+          child: found.isEmpty
+              ? Center(child: Text(all.isEmpty ? t('No chats yet.') : t('No chats match the search.')))
+              : ListView.builder(itemCount: found.length, itemBuilder: (context, i) => _listTile(found[i])),
+        ),
+        // Also offered without chats when there are (unreadable) saved files.
+        if (all.isNotEmpty || store.hasSavedCopies) ...[
+          const Divider(height: 1),
+          TextButton.icon(
+            icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+            label: Text(t('Delete all chats…')),
+            onPressed: _deleteAll,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _listTile(ChatSession chat) {
+    return ListTile(
+      key: ValueKey(chat.id),
+      dense: true,
+      selected: identical(chat, session),
+      title: Text(
+        chat.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontFamilyFallback: indicFallback),
+      ),
+      subtitle: Text(chat.busy ? t('Answering…') : _when(chat.updated)),
+      onTap: () => _open(chat),
+      trailing: PopupMenuButton<void Function()>(
+        tooltip: t('Chat options'),
+        itemBuilder: (_) => [
+          PopupMenuItem(value: () => _rename(chat), child: Text(t('Rename…'))),
+          PopupMenuItem(value: () => _delete(chat), child: Text(t('Delete'))),
+        ],
+        onSelected: (action) => action(),
+      ),
+    );
+  }
+
+  /// The time for today's chats, the date for older ones.
+  String _when(DateTime time) {
+    final l = MaterialLocalizations.of(context);
+    return DateUtils.isSameDay(time, DateTime.now())
+        ? l.formatTimeOfDay(TimeOfDay.fromDateTime(time), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))
+        : l.formatShortDate(time);
+  }
 
   Widget _conversation(ThemeData theme) {
     if (session.messages.isEmpty) {
@@ -335,7 +426,7 @@ class _ChatPanelState extends State<ChatPanel> {
             },
           ),
           session.busy
-              ? IconButton(tooltip: t('Stop'), icon: const Icon(Icons.stop_circle_outlined), onPressed: session.stop)
+              ? IconButton(tooltip: t('Stop'), icon: const Icon(Icons.stop_circle_outlined), onPressed: store.stop)
               : IconButton(tooltip: t('Send'), icon: const Icon(Icons.send), onPressed: _send),
         ],
       ),

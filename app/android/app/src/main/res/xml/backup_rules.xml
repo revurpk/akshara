@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: saved AI chats are never part of a backup. -->
+<full-backup-content>
+    <exclude domain="file" path="chats/"/>
+</full-backup-content>

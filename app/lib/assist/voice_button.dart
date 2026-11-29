@@ -10,10 +10,12 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/file_dialog.dart';
+import '../core/look.dart';
 import '../core/native.dart';
 import '../core/paths.dart';
 import '../l10n/l10n.dart';
 import 'assist_settings.dart';
+import 'chat_store.dart';
 import 'system_speech.dart';
 
 enum _State { idle, recording, transcribing }
@@ -410,6 +412,24 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
     }
   }
 
+  Future<void> _setSaving(bool on) async {
+    final store = ChatStore.instance;
+    if (!on && store.hasSavedCopies) {
+      final sure = await showChoice<bool>(
+        context,
+        title: t('Stop saving chats?'),
+        message: t('The saved copies will be deleted. Your chats stay here until you close Akshara.'),
+        choices: [DialogChoice(t('Cancel'), false, primary: true), DialogChoice(t('Delete saved copies'), true, destructive: true)],
+      );
+      if (sure != true) return;
+    }
+    try {
+      store.setSaving(on);
+    } on FileSystemException catch (e) {
+      if (mounted) await showError(context, t('The chat could not be deleted'), e.osError?.message ?? e.message);
+    }
+  }
+
   Future<void> _refresh() async {
     setState(() {
       _checking = true;
@@ -577,6 +597,15 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
                   ),
                 if (_status != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_status!, style: theme.textTheme.bodySmall)),
               ],
+              // Not only while the chat is on, so saved chats can always be
+              // removed.
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(t('Save chats on this computer')),
+                subtitle: Text(t('Saved chats are ordinary files and are not encrypted. When this is off, chats are forgotten when you close Akshara.')),
+                value: s.saveChats,
+                onChanged: _setSaving,
+              ),
             ],
           ),
         ),

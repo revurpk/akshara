@@ -213,6 +213,11 @@ C ABI carrying JSON.
   Android) go back, and asks about every document with unsaved changes. On
   macOS closing the window is turned into quitting, so that the window is
   still there to ask.
+- **assist/chat_store.dart** holds the AI chats. Each `ChatSession` has its
+  own `ai.chat` job, so answers go on while another chat is open. `ChatStore`
+  saves each chat to `<settings>/chats/<id>.json` (written to a temporary
+  file and renamed) when a message is sent or an answer ends, not while it
+  streams, and reads them all when the chats are first listed or used.
 - **native.dart** loads `libakshara` (or uses static linking on iOS and
   macOS), sends JSON, and runs slow calls (`open`, `save`) in a background
   isolate. The registry is process-wide, so isolates share documents.

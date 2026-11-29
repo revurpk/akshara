@@ -73,6 +73,11 @@ class AssistSettings extends ChangeNotifier {
   bool get aiEnabled => _store?.value('ai_enabled') == true;
   set aiEnabled(bool on) => _set('ai_enabled', on);
 
+  /// Whether AI chats are saved on this computer. Change it with
+  /// ChatStore.setSaving, which also writes or deletes the saved copies.
+  bool get saveChats => _store?.value('ai_save_chats') != false;
+  set saveChats(bool on) => _set('ai_save_chats', on ? null : false);
+
   String get aiUrl => _str('ai_url') ?? defaultOllamaUrl;
   set aiUrl(String url) => _set('ai_url', url == defaultOllamaUrl ? null : url);
 

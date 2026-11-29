@@ -385,6 +385,24 @@ chat is off until you turn it on.
    and **Insert into document** adds it after the current paragraph of the
    open document (one undo step). **Copy** copies the text.
 
+**Your chats** are kept, so you can go back to them:
+
+- **New chat** (the speech bubble with a plus) starts an empty chat. The
+  previous one stays in the list, and an answer still being written goes on.
+- **Chats** (the clock) lists your chats, the latest first. Click one to
+  continue it, or search in their names and messages. The ⋮ menu of a chat
+  renames or deletes it; an empty name goes back to the automatic one, the
+  start of your first message. *Delete all chats…* is below the list.
+- Chats are saved on this computer, as ordinary files that are **not
+  encrypted**, in `chats` in Akshara's settings folder (on Linux
+  `~/.config/akshara/chats`). To keep nothing, turn off *Save chats on this
+  computer* in *Voice and AI settings…*: the saved copies are deleted, and
+  chats are forgotten when you close Akshara.
+- If you close Akshara while an answer is being written, your message is
+  kept but that answer is lost.
+- If several Akshara windows are running, each reads the saved chats once.
+  Don't continue the same chat in two of them: the last one to save wins.
+
 The model's answers can be wrong; read them before you use them.
 
 ## Math

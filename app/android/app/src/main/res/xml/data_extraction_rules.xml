@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later: saved AI chats are never uploaded to a cloud
+     backup. A direct transfer to the user's new phone still includes them. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="chats/"/>
+    </cloud-backup>
+</data-extraction-rules>

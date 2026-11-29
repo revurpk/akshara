@@ -1,6 +1,7 @@
 // Widget tests of voice input and the AI chat, against the real core and a
 // fake Ollama server on the loopback interface.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:akshara/assist/assist_settings.dart';
 import 'package:akshara/assist/chat_panel.dart';
+import 'package:akshara/assist/chat_store.dart';
 import 'package:akshara/assist/system_speech.dart';
 import 'package:akshara/assist/voice_button.dart';
 import 'package:akshara/core/document.dart';
@@ -33,10 +35,12 @@ void main() {
     view.devicePixelRatio = 1.0;
     AssistSettings.instance
       ..aiEnabled = false
+      ..aiModel = null
+      ..saveChats = true
       ..voiceModel = null
       ..voiceEngine = 'whisper'
       ..voiceLanguage = 'auto';
-    ChatSession.instance.clear();
+    ChatStore.instance.deleteAll();
   });
 
   test('voice languages are English, Telugu, Hindi and Sanskrit', () {
@@ -210,4 +214,209 @@ void main() {
     expect((heading['runs'] as List<dynamic>).first['text'], 'Leave letter');
     core({'op': 'close', 'doc': doc.handle});
   }, skip: skip != null);
+
+  group('chats', () {
+    final store = ChatStore.instance;
+    Directory dir() => Directory('$settingsDirectoryOverride/chats');
+    List<String> files() => dir().existsSync() ? [for (final f in dir().listSync()) f.path] : [];
+
+    /// Without a model every message is answered with an error at once.
+    ChatSession ask(String text) {
+      store.newChat();
+      store.send(text);
+      return store.current;
+    }
+
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(done(), isTrue);
+    }
+
+    test('are kept, saved and read again after a restart', () {
+      store.newChat();
+      expect(store.sessions, isEmpty);
+      expect(files(), isEmpty, reason: 'an empty chat is not saved');
+      final first = ask('తెలుగులో ఉత్తరం\nsecond line');
+      final second = ask('Plan');
+      store.rename(second, '  My plan ');
+      expect(store.sessions, [second, first]);
+      expect(files(), hasLength(2));
+
+      store.reload();
+      expect(store.current.messages, isEmpty);
+      expect(store.sessions.map((c) => c.title), ['My plan', 'తెలుగులో ఉత్తరం']);
+      final read = store.sessions.last;
+      expect(read.messages.map((m) => m.role), ['user', 'assistant']);
+      expect(read.messages.first.text, 'తెలుగులో ఉత్తరం\nsecond line');
+      expect(read.messages.last.error, isNotNull, reason: 'failed answers stay out of the history');
+      expect(read.matches('SECOND'), isTrue);
+      expect(read.matches('plan'), isFalse);
+      store.rename(store.sessions.first, ' ');
+      expect(store.sessions.first.title, 'Plan');
+    });
+
+    test('deleting removes the files, also damaged ones', () {
+      final a = ask('one');
+      final b = ask('two');
+      store.delete(b);
+      expect(store.current.messages, isEmpty);
+      expect(files().single, endsWith('${a.id}.json'));
+
+      File('${dir().path}/abc-1.json').writeAsStringSync('{"messages": 3');
+      File('${dir().path}/abc-2.json.tmp').writeAsStringSync('half a chat');
+      final other = File('${dir().path}/notes.txt')..writeAsStringSync('not ours');
+      store.reload();
+      expect(store.sessions.single.title, 'one');
+      store.deleteAll();
+      expect(store.sessions, isEmpty);
+      expect(files(), [other.path]);
+      other.deleteSync();
+    });
+
+    test('a chat whose file cannot be deleted stays in the list', () {
+      final chat = ask('keep me');
+      final path = dir().path;
+      Process.runSync('chmod', ['500', path]);
+      addTearDown(() => Process.runSync('chmod', ['700', path]));
+      expect(() => store.delete(chat), throwsA(isA<FileSystemException>()));
+      expect(store.sessions, [chat]);
+      store.rename(chat, 'x');
+      expect(store.saveError, isNotNull);
+    }, skip: !(Platform.isLinux || Platform.isMacOS) || Platform.environment['USER'] == 'root');
+
+    test('saving can be turned off and on', () {
+      ask('secret');
+      store.setSaving(false);
+      expect(files(), isEmpty);
+      expect(store.sessions.single.title, 'secret');
+      ask('another');
+      expect(files(), isEmpty);
+      store.setSaving(true);
+      expect(files(), hasLength(2));
+      store.setSaving(false);
+      store.reload();
+      expect(store.sessions, isEmpty);
+    });
+
+    test('each chat keeps its own answer while another is open', () async {
+      // Answers "<question>: one two", waiting for [gate] before "two".
+      final gate = Completer<void>();
+      final requests = <List<dynamic>>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        final messages = (jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>)['messages'] as List<dynamic>;
+        requests.add(messages);
+        req.response.bufferOutput = false;
+        void write(String text, bool done) => req.response.write('${jsonEncode({'message': {'content': text}, 'done': done})}\n');
+        try {
+          write('${(messages.last as Map<String, dynamic>)['content']}: one', false);
+          await gate.future;
+          write(' two', true);
+          await req.response.close();
+        } catch (_) {} // cancelled
+      });
+      AssistSettings.instance
+        ..aiUrl = 'http://127.0.0.1:${server.port}'
+        ..aiModel = 'test-model';
+
+      final a = ask('A');
+      await until(() => a.messages.last.text == 'A: one');
+      final b = ask('B');
+      await until(() => b.messages.last.text == 'B: one');
+      final c = ask('C');
+      await until(() => c.messages.last.text == 'C: one');
+      expect(a.busy && b.busy && c.busy, isTrue);
+      expect(requests[1].toString(), isNot(contains('A: one')), reason: 'chats do not share their history');
+
+      store.stop(); // only the open chat, keeping what it wrote
+      expect(c.busy, isFalse);
+      store.delete(b); // a deleted chat must not come back when answered
+      final revision = c.revision;
+      gate.complete();
+      await until(() => !a.busy);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(a.messages.last.text, 'A: one two');
+      expect(c.messages.last.text, 'C: one');
+      expect(c.revision, revision);
+      store.reload();
+      expect(store.sessions.map((s) => s.messages.last.text), ['A: one two', 'C: one']);
+    }, skip: skip);
+
+    testWidgets('the panel lists, searches, opens, renames and deletes them', (tester) async {
+      AssistSettings.instance.aiEnabled = true;
+      ask('Letter to the bank');
+      ask('Project plan');
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: Align(child: SizedBox(width: 380, child: ChatPanel(onNewDocument: (_) {}, onClose: () {})))),
+      ));
+      await tester.tap(find.byTooltip('Chats'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ListTile), findsNWidgets(2));
+
+      await tester.enterText(find.byType(TextField), 'BANK');
+      await tester.pumpAndSettle();
+      expect(find.byType(ListTile), findsOneWidget);
+      await tester.tap(find.text('Letter to the bank'));
+      await tester.pumpAndSettle();
+      expect(store.current.title, 'Letter to the bank');
+      expect(find.byType(ListTile), findsNothing);
+
+      await tester.tap(find.byTooltip('Chats'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Chat options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rename…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'Bank letter');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, 'Bank letter'), findsOneWidget);
+
+      Future<void> delete(String answer) async {
+        await tester.tap(find.byTooltip('Chat options'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(answer));
+        await tester.pumpAndSettle();
+      }
+
+      await delete('Cancel');
+      expect(store.sessions, hasLength(2));
+      await delete('Delete');
+      expect(store.sessions.single.title, 'Project plan');
+      expect(find.text('No chats match the search.'), findsOneWidget);
+
+      await tester.tap(find.text('Delete all chats…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete all'));
+      await tester.pumpAndSettle();
+      expect(find.text('No chats yet.'), findsOneWidget);
+      expect(files(), isEmpty);
+    });
+
+    testWidgets('turning saving off in the settings asks first', (tester) async {
+      ask('hello');
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => showAssistSettings(c), child: const Text('open'))))));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      Future<void> toggle(String answer) async {
+        await tester.ensureVisible(find.text('Save chats on this computer'));
+        await tester.tap(find.text('Save chats on this computer'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(answer));
+        await tester.pumpAndSettle();
+      }
+
+      await toggle('Cancel');
+      expect(AssistSettings.instance.saveChats, isTrue);
+      expect(files(), hasLength(1));
+      await toggle('Delete saved copies');
+      expect(AssistSettings.instance.saveChats, isFalse);
+      expect(files(), isEmpty);
+    });
+  });
 }
