@@ -61,22 +61,18 @@ fn font_db() -> Arc<resvg::usvg::fontdb::Database> {
 /// Renders SVG bytes to PNG, scaled so the longer side is at most
 /// `max_side` pixels (and by `scale` otherwise).
 pub fn svg_to_png(svg: &[u8], scale: f32, max_side: u32, background: Option<Rgb>) -> Result<Vec<u8>> {
-    crate::image::check_svg(svg)?;
-    let mut opt = resvg::usvg::Options { fontdb: font_db(), ..resvg::usvg::Options::default() };
-    // Never touch the file system for <image href="file">.
-    opt.resources_dir = None;
-    opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    let tree = resvg::usvg::Tree::from_data(svg, &opt).map_err(|e| OdfError::invalid(format!("invalid SVG: {e}")))?;
-    let size = tree.size();
-    let max_side = max_side.clamp(1, MAX_RENDER_SIDE) as f32;
-    let k = scale.max(0.01).min(max_side / size.width().max(size.height()).max(1.0));
-    let (w, h) = ((size.width() * k).ceil().max(1.0) as u32, (size.height() * k).ceil().max(1.0) as u32);
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h).ok_or_else(|| OdfError::limit("picture is too large to render"))?;
-    if let Some(Rgb(r, g, b)) = background {
-        pixmap.fill(resvg::tiny_skia::Color::from_rgba8(r, g, b, 255));
-    }
-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(k, k), &mut pixmap.as_mut());
-    pixmap.encode_png().map_err(|e| OdfError::invalid(format!("cannot encode PNG: {e}")))
+    crate::svg::with_tree(svg, Some(font_db()), |tree| {
+        let size = tree.size();
+        let max_side = max_side.clamp(1, MAX_RENDER_SIDE) as f32;
+        let k = scale.max(0.01).min(max_side / size.width().max(size.height()).max(1.0));
+        let (w, h) = ((size.width() * k).ceil().max(1.0) as u32, (size.height() * k).ceil().max(1.0) as u32);
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h).ok_or_else(|| OdfError::limit("picture is too large to render"))?;
+        if let Some(Rgb(r, g, b)) = background {
+            pixmap.fill(resvg::tiny_skia::Color::from_rgba8(r, g, b, 255));
+        }
+        resvg::render(tree, resvg::tiny_skia::Transform::from_scale(k, k), &mut pixmap.as_mut());
+        pixmap.encode_png().map_err(|e| OdfError::invalid(format!("cannot encode PNG: {e}")))
+    })
 }
 
 /// Renders a figure to PNG at `scale` pixels per point.

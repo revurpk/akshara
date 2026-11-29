@@ -483,6 +483,11 @@ impl Document {
         self.modified = false;
     }
 
+    /// Marks the document as changed (for example because saving failed).
+    pub fn mark_modified(&mut self) {
+        self.modified = true;
+    }
+
     /// The plain text of the whole document, paragraphs separated by `\n`.
     pub fn plain_text(&self) -> String {
         let mut out = Vec::new();

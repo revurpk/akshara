@@ -178,7 +178,7 @@ pub fn parse_bytes(bytes: &[u8], limits: &Limits) -> Result<Element> {
 /// Parses an XML document into an element tree. See the module docs for the
 /// accepted subset.
 pub fn parse(src: &str, limits: &Limits) -> Result<Element> {
-    Parser { src, bytes: src.as_bytes(), pos: 0, limits, nodes: 0, bindings: Vec::new() }.run()
+    Parser { src, bytes: src.as_bytes(), pos: 0, limits, nodes: 0, memory: 0, bindings: Vec::new() }.run()
 }
 
 struct Frame<'a> {
@@ -193,6 +193,8 @@ struct Parser<'a> {
     pos: usize,
     limits: &'a Limits,
     nodes: usize,
+    /// Estimated size of the tree so far.
+    memory: usize,
     /// In-scope namespace bindings, innermost last: `(prefix, uri)`.
     bindings: Vec<(&'a str, String)>,
 }
@@ -231,6 +233,16 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// Counts an allocation of `len` bytes and the structure that owns it.
+    fn count_memory(&mut self, owner: usize, len: usize) -> Result<()> {
+        // Allocators round up and lists grow ahead of their use.
+        self.memory = self.memory.saturating_add(owner + len + 16);
+        if self.memory > self.limits.max_xml_memory {
+            return Err(OdfError::limit("XML stream needs too much memory"));
+        }
+        Ok(())
+    }
+
     fn run(mut self) -> Result<Element> {
         self.check_declaration()?;
         let mut stack: Vec<Frame<'a>> = Vec::new();
@@ -248,6 +260,7 @@ impl<'a> Parser<'a> {
                     }
                     Some(frame) => {
                         let text = decode_entities(raw, self.pos, false)?;
+                        self.count_memory(size_of::<Node>(), text.len())?;
                         Self::append_text(&mut frame.elem, &text, &mut self.nodes, self.limits)?;
                     }
                 }
@@ -262,6 +275,7 @@ impl<'a> Parser<'a> {
                     return self.err("unterminated CDATA section");
                 };
                 let raw = &self.src[self.pos + 9..end];
+                self.count_memory(size_of::<Node>(), raw.len())?;
                 let Some(frame) = stack.last_mut() else {
                     return self.err("CDATA outside of the root element");
                 };
@@ -461,8 +475,10 @@ impl<'a> Parser<'a> {
                     self.limits.max_xml_attributes
                 )));
             }
+            self.count_memory(2 * size_of::<(String, String)>(), key.len() + value.len())?;
             raw_attrs.push((key, value));
         }
+        self.count_memory(2 * size_of::<Node>(), raw_name.len())?;
 
         // Namespace declarations first: they apply to the element itself too.
         let mut attrs = Vec::with_capacity(raw_attrs.len());
@@ -875,5 +891,20 @@ mod tests {
     fn normalises_line_endings() {
         let e = p("<a>l1\r\nl2\rl3</a>").expect("parse");
         assert_eq!(e.text_content(), "l1\nl2\nl3");
+    }
+
+    #[test]
+    fn memory_is_limited() {
+        let limits = Limits { max_xml_memory: 10_000, ..Limits::default() };
+        for src in [
+            format!("<a>{}</a>", "<b/>".repeat(100)),
+            format!("<a>{}</a>", "x".repeat(10_000)),
+            format!("<a><![CDATA[{}]]></a>", "x".repeat(10_000)),
+            format!("<a b='{}'/>", "x".repeat(10_000)),
+            format!("<a {}/>", (0..200).map(|i| format!("a{i}='' ")).collect::<String>()),
+        ] {
+            assert!(parse(&src, &Limits::default()).is_ok());
+            assert!(matches!(parse(&src, &limits), Err(OdfError::Limit(_))), "{}", &src[..20]);
+        }
     }
 }

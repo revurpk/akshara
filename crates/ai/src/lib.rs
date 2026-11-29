@@ -21,9 +21,9 @@
 //! ```
 
 use std::fmt;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -33,6 +33,13 @@ pub const DEFAULT_URL: &str = "http://127.0.0.1:11434";
 
 /// Largest response body accepted (the model list or one chat stream).
 pub const MAX_RESPONSE: usize = 16 << 20;
+
+/// Longest line and most lines of a response header.
+const MAX_LINE: u64 = 16 << 10;
+const MAX_HEADERS: usize = 200;
+
+/// Longest time the model list may take, however slowly it arrives.
+const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Why a request failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,7 +184,8 @@ stateDiagram-v2 or pie). Do not add remarks before or after the document. For ot
 /// Lists the models installed on the server (`GET /api/tags`).
 pub fn list_models(ep: &Endpoint) -> Result<Vec<ModelEntry>> {
     let mut body = Vec::new();
-    request(ep, "GET", "/api/tags", None, Duration::from_secs(10), |chunk| {
+    let end = Instant::now() + LIST_TIMEOUT;
+    request(ep, "GET", "/api/tags", None, LIST_TIMEOUT, Some(end), |chunk| {
         body.extend_from_slice(chunk);
         true
     })?;
@@ -210,7 +218,7 @@ pub fn chat(ep: &Endpoint, model: &str, messages: &[Message], mut on_piece: impl
     let mut failure: Option<Error> = None;
     let mut stopped = false;
     // Models can take minutes to load into memory before the first token.
-    request(ep, "POST", "/api/chat", Some(&body), Duration::from_secs(600), |chunk| {
+    request(ep, "POST", "/api/chat", Some(&body), Duration::from_secs(600), None, |chunk| {
         for &b in chunk {
             if b != b'\n' {
                 line.push(b);
@@ -252,8 +260,9 @@ fn handle_line(line: &[u8], reply: &mut String, failure: &mut Option<Error>, on_
 }
 
 /// One HTTP/1.1 request; the decoded body is passed to `sink` in pieces
-/// (stop by returning `false`). Non-2xx statuses become [`Error::Server`].
-fn request(ep: &Endpoint, method: &str, path: &str, body: Option<&str>, read_timeout: Duration, mut sink: impl FnMut(&[u8]) -> bool) -> Result<()> {
+/// (stop by returning `false`). Each read may take `read_timeout`, and all of
+/// them together until `end`. Non-2xx statuses become [`Error::Server`].
+fn request(ep: &Endpoint, method: &str, path: &str, body: Option<&str>, read_timeout: Duration, end: Option<Instant>, mut sink: impl FnMut(&[u8]) -> bool) -> Result<()> {
     let mut s = TcpStream::connect_timeout(&ep.addr, Duration::from_secs(3))?;
     s.set_read_timeout(Some(read_timeout))?;
     s.set_write_timeout(Some(Duration::from_secs(30)))?;
@@ -267,16 +276,18 @@ fn request(ep: &Endpoint, method: &str, path: &str, body: Option<&str>, read_tim
     s.write_all(body.as_bytes())?;
     s.flush()?;
 
-    let mut r = BufReader::new(s);
-    let mut status = String::new();
-    r.read_line(&mut status)?;
+    let mut r = BufReader::new(Timed { stream: s, end });
+    let status = read_line(&mut r)?;
     let code: u16 = status.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or_else(|| Error::Io("not an HTTP reply".into()))?;
     let mut chunked = false;
     let mut length: Option<usize> = None;
-    loop {
-        let mut h = String::new();
-        if r.read_line(&mut h)? == 0 {
+    for count in 0.. {
+        let h = read_line(&mut r)?;
+        if h.is_empty() {
             return Err(Error::Io("connection closed early".into()));
+        }
+        if count >= MAX_HEADERS {
+            return Err(Error::Io("the reply has too many headers".into()));
         }
         let h = h.trim_end();
         if h.is_empty() {
@@ -312,12 +323,41 @@ fn request(ep: &Endpoint, method: &str, path: &str, body: Option<&str>, read_tim
     })
 }
 
+/// A connection that can only be read until `end`.
+struct Timed {
+    stream: TcpStream,
+    end: Option<Instant>,
+}
+
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(end) = self.end {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the server is too slow"));
+            }
+            self.stream.set_read_timeout(Some(left))?;
+        }
+        self.stream.read(buf)
+    }
+}
+
+/// Reads a line of at most [`MAX_LINE`] bytes; empty at the end of the data.
+fn read_line(r: &mut impl BufRead) -> Result<String> {
+    let mut line = String::new();
+    r.take(MAX_LINE).read_line(&mut line)?;
+    if line.len() as u64 == MAX_LINE {
+        return Err(Error::Io("the reply has a line that is too long".into()));
+    }
+    Ok(line)
+}
+
 fn read_body(r: &mut impl BufRead, chunked: bool, length: Option<usize>, mut sink: impl FnMut(&[u8]) -> bool) -> Result<()> {
     let mut buf = [0u8; 8192];
     if chunked {
         loop {
-            let mut size = String::new();
-            if r.read_line(&mut size)? == 0 {
+            let size = read_line(r)?;
+            if size.is_empty() {
                 return Ok(());
             }
             let size = usize::from_str_radix(size.trim().split(';').next().unwrap_or(""), 16)
@@ -337,8 +377,7 @@ fn read_body(r: &mut impl BufRead, chunked: bool, length: Option<usize>, mut sin
                     return Ok(());
                 }
             }
-            let mut crlf = String::new();
-            r.read_line(&mut crlf)?;
+            read_line(r)?; // the line end after the chunk
         }
     }
     let mut left = length.unwrap_or(usize::MAX);

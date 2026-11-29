@@ -22,7 +22,7 @@ if [[ "${1:-}" == "--prebuilt-core" ]]; then
 else
     scripts/build-native.sh macos
 fi
-(cd app && { flutter pub get --offline >/dev/null || flutter pub get; } && flutter build macos --release)
+(cd app && { flutter pub get --enforce-lockfile --offline >/dev/null || flutter pub get --enforce-lockfile; } && flutter build macos --release)
 stage="dist/dmg"
 rm -rf "$stage" && mkdir -p "$stage"
 cp -R app/build/macos/Build/Products/Release/Akshara.app "$stage/"

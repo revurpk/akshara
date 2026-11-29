@@ -416,6 +416,42 @@ Formulas are saved as OpenDocument Formula (`.odf`) with the StarMath source
 embedded, so OpenOffice and LibreOffice reopen them exactly. You can also
 open and save standalone MathML (`.mml`).
 
+## Unsaved changes
+
+Akshara asks about unsaved changes when you close a document or the window,
+quit, or press Android's back button. *Cancel* keeps everything open.
+
+Every 30 seconds it also keeps a private copy of each document with unsaved
+changes. If Akshara or the computer stops unexpectedly, it offers to restore
+them the next time it starts:
+
+- **Restore** opens them. Choose where to save them; the original files are
+  not changed until you do.
+- **Later** asks again at the next start.
+- **Delete them** removes the copies for good.
+
+You can lose up to about the last 30 seconds of changes, so keep saving. The
+copies are not encrypted; they are deleted when you save or close the
+document.
+
+## Updates
+
+The home screen asks once whether Akshara should look for new versions. If
+you choose *Check automatically*, it asks GitHub for the latest version
+number once a day. Nothing about you or your documents is sent, but GitHub
+sees your internet address, as every website does.
+
+When there is a new version, a bar at the top recommends it. **Get the
+update** opens its page, where you can read what is new and download it;
+Akshara never downloads or installs anything by itself. *Later* hides the bar
+until the next start, and *Skip this version* until there is a newer one.
+
+To check at any time, or to change your choice, open **About** (the ⓘ button).
+
+**On Android, copy your documents to a computer before you update.** The old
+version must be uninstalled first, and that deletes the documents stored in
+Akshara.
+
 ## Limitations
 
 Akshara is young. These features of OpenOffice are **not implemented yet**,

@@ -17,8 +17,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 target="${1:-}"
 profile="release"
-flags=(--release)
-if [[ "${2:-}" == "--debug" ]]; then profile="debug"; flags=(); fi
+# --locked: exactly the dependencies in Cargo.lock.
+flags=(--release --locked)
+if [[ "${2:-}" == "--debug" ]]; then profile="debug"; flags=(--locked); fi
 
 need() {
     command -v "$1" >/dev/null 2>&1 || { echo "error: '$1' is required: $2" >&2; exit 1; }
@@ -43,7 +44,7 @@ case "$target" in
         if command -v lipo >/dev/null 2>&1 && lipo -info "${slices[0]}" >/dev/null 2>&1; then
             lipo -create -output "$out/libakshara.a" "${slices[@]}"
         else
-            cargo run --quiet --release -p fatlib -- -o "$out/libakshara.a" "${slices[@]}"
+            cargo run --quiet --release --locked -p fatlib -- -o "$out/libakshara.a" "${slices[@]}"
         fi
         echo "universal static library: $out/libakshara.a"
         ;;

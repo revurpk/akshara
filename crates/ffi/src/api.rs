@@ -11,14 +11,14 @@ use office_draw::model::ops as shape_ops;
 use office_draw::{Drawing, DrawingKind, HAlign as ShapeAlign, Image, Layout, Shape, ShapeKind, ShapePatch, VAlign, ZOrder};
 use office_indic::Script;
 use office_math::Formula;
-use office_odf::{read_file_limited, write_file_atomic, Limits, OdfError, Rgb};
+use office_odf::{read_file_limited, write_file_atomic, write_private_file, Limits, OdfError, Rgb};
 use office_writer::{
     self as writer, Align, Area, AttrPatch, Block, Document, Field, Letterhead, PageSetup, ParaKind, ParaRef, Table,
 };
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// An open document.
 pub enum Doc {
@@ -52,6 +52,9 @@ pub struct Registry {
     docs: HashMap<u64, Doc>,
     next: u64,
     limits: Limits,
+    /// Documents whose file is being written. They count as modified until
+    /// it is complete.
+    saving: HashSet<u64>,
     /// Shapes copied with `shapes.copy`, pasted with `shapes.paste` into
     /// any drawing, slide or Writer canvas.
     clipboard: Vec<Shape>,
@@ -591,37 +594,37 @@ impl Registry {
     }
 
     /// Loads a document from bytes; `ext` selects the application.
-    fn load_bytes(&mut self, bytes: &[u8], ext: &str) -> R<Value> {
-        let limits = self.limits.clone();
-        let doc = match ext {
-            "odt" | "ott" | "txt" | "text" => Doc::Writer(Box::new(writer::load(bytes, &limits)?)),
+    fn load_bytes(bytes: &[u8], ext: &str, limits: &Limits) -> R<Doc> {
+        Ok(match ext {
+            "odt" | "ott" | "txt" | "text" => Doc::Writer(Box::new(writer::load(bytes, limits)?)),
             "md" | "markdown" => {
                 let text = String::from_utf8_lossy(bytes);
-                Doc::Writer(Box::new(writer::markdown::from_markdown(&text, &limits)?))
+                Doc::Writer(Box::new(writer::markdown::from_markdown(&text, limits)?))
             }
             // Microsoft Office: read only (saving goes to ODF). Old binary
             // .doc/.xls files get a clear "not supported" error.
-            "docx" | "docm" | "dotx" | "dotm" | "doc" => Doc::Writer(Box::new(writer::load_docx(bytes, &limits)?)),
-            "xlsx" | "xlsm" | "xltx" | "xltm" | "xls" => Doc::Calc(Box::new(calc::load_xlsx(bytes, &limits)?)),
-            "ods" | "ots" => Doc::Calc(Box::new(calc::load_ods(bytes, &limits)?)),
-            "csv" => Doc::Calc(Box::new(calc::load_csv(bytes, None, &limits)?)),
-            "tsv" | "tab" => Doc::Calc(Box::new(calc::load_csv(bytes, Some('\t'), &limits)?)),
-            "odf" | "otf" | "mml" | "mathml" => Doc::Math(Box::new(Formula::from_bytes(bytes, &limits)?)),
-            "odp" | "otp" | "odg" | "otg" => Doc::Draw(Box::new(office_draw::odg::load(bytes, &limits)?)),
+            "docx" | "docm" | "dotx" | "dotm" | "doc" => Doc::Writer(Box::new(writer::load_docx(bytes, limits)?)),
+            "xlsx" | "xlsm" | "xltx" | "xltm" | "xls" => Doc::Calc(Box::new(calc::load_xlsx(bytes, limits)?)),
+            "ods" | "ots" => Doc::Calc(Box::new(calc::load_ods(bytes, limits)?)),
+            "csv" => Doc::Calc(Box::new(calc::load_csv(bytes, None, limits)?)),
+            "tsv" | "tab" => Doc::Calc(Box::new(calc::load_csv(bytes, Some('\t'), limits)?)),
+            "odf" | "otf" | "mml" | "mathml" => Doc::Math(Box::new(Formula::from_bytes(bytes, limits)?)),
+            "odp" | "otp" | "odg" | "otg" => Doc::Draw(Box::new(office_draw::odg::load(bytes, limits)?)),
             "ppt" | "pptx" => return Err(OdfError::unsupported("PowerPoint files (save them as .odp first)")),
             other => return Err(OdfError::unsupported(format!("file type '.{other}'"))),
-        };
-        self.insert(doc)
+        })
     }
 
-    fn info(doc: &Doc) -> Value {
+    fn info(&self, id: u64) -> R<Value> {
+        let doc = self.docs.get(&id).ok_or_else(|| bad(format!("no open document {id}")))?;
         let (modified, undo, redo, title) = match doc {
             Doc::Writer(d) => (d.is_modified(), d.can_undo(), d.can_redo(), d.meta.title.clone()),
             Doc::Calc(d) => (d.is_modified(), d.can_undo(), d.can_redo(), d.meta.title.clone()),
             Doc::Math(d) => (false, false, false, d.meta.title.clone()),
             Doc::Draw(d) => (d.is_modified(), d.can_undo(), d.can_redo(), d.meta.title.clone()),
         };
-        json!({ "kind": doc.kind(), "modified": modified, "can_undo": undo, "can_redo": redo, "title": title })
+        let modified = modified || self.saving.contains(&id);
+        Ok(json!({ "kind": doc.kind(), "modified": modified, "can_undo": undo, "can_redo": redo, "title": title }))
     }
 
     /// Serialises a document into the format implied by `ext`.
@@ -658,19 +661,24 @@ impl Registry {
         Ok(bytes)
     }
 
-    fn mark_saved(doc: &mut Doc, ext: &str) {
-        // The native formats, and Word / Excel (which keep everything the
-        // model holds), clear "modified"; exports to text, HTML etc. do not.
-        match (doc, ext) {
-            (Doc::Writer(d), "odt" | "docx") => d.mark_saved(),
-            (Doc::Calc(d), "ods" | "xlsx") => d.mark_saved(),
-            (Doc::Draw(d), "odp" | "odg") => d.mark_saved(),
-            _ => {}
+    /// Sets whether a document has unsaved changes.
+    fn set_modified(doc: &mut Doc, modified: bool) {
+        match (doc, modified) {
+            (Doc::Writer(d), false) => d.mark_saved(),
+            (Doc::Writer(d), true) => d.mark_modified(),
+            (Doc::Calc(d), false) => d.mark_saved(),
+            (Doc::Calc(d), true) => d.mark_modified(),
+            (Doc::Draw(d), false) => d.mark_saved(),
+            (Doc::Draw(d), true) => d.mark_modified(),
+            // The app keeps track of formulas itself.
+            (Doc::Math(_), _) => {}
         }
     }
 
-    /// Executes one request.
-    pub fn dispatch(&mut self, req: &Value) -> R<Value> {
+    /// Executes one request on the open documents. Requests that wait for
+    /// files or the network are handled by [`run`] instead, so that they do
+    /// not hold up all others.
+    fn dispatch(&mut self, req: &Value) -> R<Value> {
         let obj = req.as_object().ok_or_else(|| bad("request must be a JSON object"))?;
         let a = Args(obj);
         let op = a.str("op")?;
@@ -719,42 +727,15 @@ impl Registry {
                 "papers": to_value(&writer::PAPER_SIZES),
                 "labels": to_value(&writer::LABEL_SHEETS),
             })),
-            "pdf_from_pngs" => {
-                let out = a.str("path")?.to_owned();
-                let (width, height) = (f32_arg(&a, "width")?, f32_arg(&a, "height")?);
-                let pngs = a.get("pngs")?.as_array().ok_or_else(|| bad("'pngs' must be a list of paths"))?;
-                if pngs.len() > MAX_PDF_PAGES {
-                    return Err(OdfError::limit("too many pages"));
-                }
-                let mut pages = Vec::with_capacity(pngs.len());
-                for p in pngs {
-                    let path = p.as_str().ok_or_else(|| bad("'pngs' must be a list of paths"))?;
-                    let bytes = read_file_limited(Path::new(path), &self.limits)?;
-                    pages.push(writer::pdf::decode_png(&bytes)?);
-                }
-                let pdf = writer::pdf::images_to_pdf(&pages, width, height, a.opt_str("title"))?;
-                write_file_atomic(Path::new(&out), &pdf)?;
-                Ok(json!(pages.len()))
-            }
-            "open" => {
-                let path = a.str("path")?;
-                let bytes = read_file_limited(Path::new(path), &self.limits)?;
-                self.load_bytes(&bytes, &extension(path))
-            }
-            "save" => {
-                let path = a.str("path")?.to_owned();
-                let ext = extension(&path);
-                let doc = self.doc(&a)?;
-                let bytes = Self::save_bytes(doc, &ext, &a)?;
-                write_file_atomic(Path::new(&path), &bytes)?;
-                Self::mark_saved(doc, &ext);
-                Ok(Self::info(doc))
-            }
             "close" => {
                 let id = a.u64("doc")?;
                 Ok(json!(self.docs.remove(&id).is_some()))
             }
-            "info" => Ok(Self::info(self.doc(&a)?)),
+            "info" => self.info(a.u64("doc")?),
+            "mark_modified" => {
+                Self::set_modified(self.doc(&a)?, true);
+                Ok(Value::Null)
+            }
             "undo" | "redo" => {
                 let doc = self.doc(&a)?;
                 let done = match (doc, op) {
@@ -1218,27 +1199,6 @@ impl Registry {
                 office_draw::render::add_font_dir(a.str("dir")?);
                 Ok(Value::Null)
             }
-            "image.data" => {
-                let id = a.str("id")?.to_owned();
-                let raster = a.opt_bool("raster").unwrap_or(true);
-                let image = match self.doc(&a)? {
-                    Doc::Writer(d) => d.image(&id),
-                    Doc::Draw(d) => d.image(&id),
-                    _ => None,
-                }
-                .or_else(|| self.clipboard.iter().find_map(|s| match &s.kind {
-                    ShapeKind::Image { image } if image.id() == id => Some(image.clone()),
-                    _ => None,
-                }))
-                .ok_or_else(|| bad(format!("no picture {id}")))?;
-                let (w, h) = image.pixel_size();
-                let (format, bytes) = if raster && !image.format().is_raster() {
-                    ("png", office_draw::render::svg_to_png(image.bytes(), 2.0, 2048, None)?)
-                } else {
-                    (image.format().extension(), image.bytes().to_vec())
-                };
-                Ok(json!({ "format": format, "width": w, "height": h, "data": office_draw::image::base64(&bytes) }))
-            }
             "mermaid.render" => {
                 let source = a.str("source")?;
                 if source.len() > office_draw::model::MAX_DIAGRAM_SOURCE {
@@ -1408,17 +1368,158 @@ impl Registry {
                 .map(|(name, ch)| json!({ "name": name, "char": ch }))
                 .collect::<Vec<_>>())),
 
-            other => match crate::assist::dispatch(other, obj) {
-                Some(result) => result,
-                None => Err(bad(format!("unknown operation '{other}'"))),
-            },
+            other => Err(bad(format!("unknown operation '{other}'"))),
         }
     }
 }
 
-fn registry() -> &'static Mutex<Registry> {
+/// The open documents. Never hold this while waiting for files, the network
+/// or a slow picture: the UI needs it all the time.
+fn registry() -> MutexGuard<'static, Registry> {
     static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
-    REGISTRY.get_or_init(|| Mutex::new(Registry::default()))
+    REGISTRY.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Ends a save, also after an error or a panic. Unless it succeeded, the
+/// document has unsaved changes again.
+struct Saving {
+    doc: u64,
+    done: bool,
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        let mut reg = registry();
+        reg.saving.remove(&self.doc);
+        if !self.done {
+            if let Some(doc) = reg.docs.get_mut(&self.doc) {
+                Registry::set_modified(doc, true);
+            }
+        }
+    }
+}
+
+fn save(a: &Args) -> R<Value> {
+    let path = Path::new(a.str("path")?);
+    let ext = extension(a.str("path")?);
+    let id = a.u64("doc")?;
+    let (bytes, saving) = {
+        let mut reg = registry();
+        if reg.saving.contains(&id) {
+            return Err(bad("the document is already being saved"));
+        }
+        let doc = reg.doc(a)?;
+        let bytes = Registry::save_bytes(doc, &ext, a)?;
+        // The native formats, and Word / Excel (which keep everything the
+        // model holds), clear "modified"; exports to text, HTML etc. do not.
+        let keeps_all = matches!(
+            (&*doc, ext.as_str()),
+            (Doc::Writer(_), "odt" | "docx") | (Doc::Calc(_), "ods" | "xlsx") | (Doc::Draw(_), "odp" | "odg")
+        );
+        // Only created when needed: dropping it locks the registry, which is
+        // still locked here.
+        let saving = if keeps_all {
+            // Cleared now, so that changes made while the file is written
+            // set it again.
+            Registry::set_modified(doc, false);
+            reg.saving.insert(id);
+            Some(Saving { doc: id, done: false })
+        } else {
+            None
+        };
+        (bytes, saving)
+    };
+    write_file_atomic(path, &bytes)?;
+    if let Some(mut saving) = saving {
+        saving.done = true;
+    }
+    // The document may have been closed in the meantime.
+    Ok(registry().info(id).unwrap_or(Value::Null))
+}
+
+/// Writes a private copy for crash recovery, and `info` (any JSON) next to
+/// it. The document stays modified.
+fn snapshot(a: &Args) -> R<Value> {
+    let path = a.str("path")?;
+    let bytes = Registry::save_bytes(registry().doc(a)?, &extension(path), a)?;
+    if let Some(info) = a.0.get("info") {
+        write_private_file(Path::new(&format!("{path}.json")), info.to_string().as_bytes())?;
+    }
+    write_private_file(Path::new(path), &bytes)?;
+    Ok(Value::Null)
+}
+
+fn image_data(a: &Args) -> R<Value> {
+    let id = a.str("id")?;
+    let raster = a.opt_bool("raster").unwrap_or(true);
+    let image = {
+        let mut reg = registry();
+        let found = match reg.doc(a)? {
+            Doc::Writer(d) => d.image(id),
+            Doc::Draw(d) => d.image(id),
+            _ => None,
+        };
+        found
+            .or_else(|| {
+                reg.clipboard.iter().find_map(|s| match &s.kind {
+                    ShapeKind::Image { image } if image.id() == id => Some(image.clone()),
+                    _ => None,
+                })
+            })
+            .ok_or_else(|| bad(format!("no picture {id}")))?
+    };
+    let (w, h) = image.pixel_size();
+    let (format, bytes) = if raster && !image.format().is_raster() {
+        ("png", office_draw::render::svg_to_png(image.bytes(), 2.0, 2048, None)?)
+    } else {
+        (image.format().extension(), image.bytes().to_vec())
+    };
+    Ok(json!({ "format": format, "width": w, "height": h, "data": office_draw::image::base64(&bytes) }))
+}
+
+fn pdf_from_pngs(a: &Args, limits: &Limits) -> R<Value> {
+    let out = a.str("path")?.to_owned();
+    let (width, height) = (f32_arg(a, "width")?, f32_arg(a, "height")?);
+    let pngs = a.get("pngs")?.as_array().ok_or_else(|| bad("'pngs' must be a list of paths"))?;
+    if pngs.len() > MAX_PDF_PAGES {
+        return Err(OdfError::limit("too many pages"));
+    }
+    let mut pages = Vec::with_capacity(pngs.len());
+    for p in pngs {
+        let path = p.as_str().ok_or_else(|| bad("'pngs' must be a list of paths"))?;
+        let bytes = read_file_limited(Path::new(path), limits)?;
+        pages.push(writer::pdf::decode_png(&bytes)?);
+    }
+    let pdf = writer::pdf::images_to_pdf(&pages, width, height, a.opt_str("title"))?;
+    write_file_atomic(Path::new(&out), &pdf)?;
+    Ok(json!(pages.len()))
+}
+
+/// Executes one request.
+fn run(req: &Value) -> R<Value> {
+    let obj = req.as_object().ok_or_else(|| bad("request must be a JSON object"))?;
+    let a = Args(obj);
+    let op = a.str("op")?;
+    if let Some(result) = crate::assist::dispatch(op, obj) {
+        return result;
+    }
+    match op {
+        "open" => {
+            let path = a.str("path")?;
+            let limits = registry().limits.clone();
+            let bytes = read_file_limited(Path::new(path), &limits)?;
+            let doc = Registry::load_bytes(&bytes, &extension(path), &limits)?;
+            registry().insert(doc)
+        }
+        "save" => save(&a),
+        "snapshot" => snapshot(&a),
+        "image.data" => image_data(&a),
+        "pdf_from_pngs" => {
+            let limits = registry().limits.clone();
+            pdf_from_pngs(&a, &limits)
+        }
+        _ => registry().dispatch(req),
+    }
 }
 
 /// Largest accepted request in bytes (pasted text, long formulas...).
@@ -1434,8 +1535,7 @@ pub fn handle(request: &[u8]) -> Vec<u8> {
         }
         let req: Value =
             serde_json::from_slice(request).map_err(|e| bad(format!("request is not valid JSON: {e}")))?;
-        let mut reg = registry().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        reg.dispatch(&req)
+        run(&req)
     });
     let value = match response {
         Ok(Ok(result)) => json!({ "ok": true, "result": result }),

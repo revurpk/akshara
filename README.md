@@ -17,8 +17,9 @@ LibreOffice. It has five applications:
 
 The core is written in **Rust** and the user interface in **Flutter**. It
 builds for **Windows, Linux, macOS, Android and iOS**, and needs **no network
-access and no administrator rights**. (The optional AI chat talks only to
-Ollama on the same computer.)
+access and no administrator rights**. (Two things are off until you turn them
+on: the AI chat talks only to Ollama on the same computer, and the update
+check asks GitHub for the latest version number.)
 
 <p align="center">
 <img src="docs/images/home-hindi.png" width="49%" alt="Home screen in Hindi">
@@ -64,7 +65,8 @@ Ollama on the same computer.)
   Indic text inside formulas.
 - **Secure by design:** hardened parsers for untrusted files, no macros, no
   scripts, no external links followed, no telemetry, and no network access
-  beyond the opt-in, loopback-only Ollama connection.
+  beyond the opt-in, loopback-only Ollama connection and the opt-in update
+  check. Unsaved work is protected against crashes.
   See [docs/security.md](docs/security.md).
 - **Open formats:** ODF 1.2 output that OpenOffice and LibreOffice can open.
   The output is deterministic, and saves are atomic.

@@ -1,6 +1,7 @@
 // Akshara Office: application entry point and shell (home screen, tabs,
 // file commands).
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -21,7 +22,10 @@ import 'core/file_dialog.dart';
 import 'core/look.dart';
 import 'core/native.dart';
 import 'core/paths.dart';
+import 'core/print_preview.dart' show deleteOldPrintFiles;
+import 'core/recovery.dart';
 import 'core/translit.dart';
+import 'core/update_check.dart';
 import 'draw/draw_page.dart';
 import 'draw/shape_paint.dart';
 import 'math/math_page.dart';
@@ -60,6 +64,7 @@ class _AksharaAppState extends State<AksharaApp> {
     _loadTranslit();
     LookSettings.instance.load(_settings);
     AssistSettings.instance.load(_settings);
+    UpdateChecker.instance.load(_settings);
     LookSettings.instance.addListener(_onLook);
   }
 
@@ -145,6 +150,15 @@ class ShellState extends State<Shell> {
   int _untitled = 0;
   String? _coreProblem;
 
+  Recovery? _recovery;
+  Timer? _timer;
+  AppLifecycleListener? _lifecycle;
+  bool _recoveryWarned = false;
+  bool _exiting = false;
+
+  /// Documents the user is being asked about.
+  final Set<OpenDoc> _asking = {};
+
   @override
   void initState() {
     super.initState();
@@ -153,10 +167,25 @@ class ShellState extends State<Shell> {
     _coreProblem = probeCore();
     if (_coreProblem == null) {
       _registerFonts();
+      deleteOldPrintFiles();
+      final recovery = _recovery = Recovery();
+      final copies = recovery.start();
+      _timer = Timer.periodic(Recovery.interval, (_) {
+        _protect();
+        UpdateChecker.instance.checkIfDue();
+      });
+      _lifecycle = AppLifecycleListener(
+        onExitRequested: _requestExit,
+        // The system may stop an app in the background at any time.
+        onHide: _protect,
+        onPause: _protect,
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         for (final f in widget.initialFiles) {
           await openPath(f);
         }
+        if (copies.isNotEmpty && mounted) await _offerRecovery(copies);
+        unawaited(UpdateChecker.instance.checkIfDue());
         final shotDir = Platform.environment['AKSHARA_SCREENSHOT_DIR'];
         if (kDebugMode && shotDir != null) await _captureScreens(shotDir);
       });
@@ -185,10 +214,130 @@ class ShellState extends State<Shell> {
   @override
   void dispose() {
     TranslitSettings.instance.removeListener(_onDocChanged);
+    _timer?.cancel();
+    _lifecycle?.dispose();
     for (final d in _docs) {
       d.close();
     }
+    unawaited(_recovery?.end(_docs));
     super.dispose();
+  }
+
+  /// Updates the recovery copies.
+  Future<void> _protect() async {
+    final recovery = _recovery;
+    if (recovery == null) return;
+    await recovery.update(_docs);
+    final error = recovery.error;
+    if (error != null && !_recoveryWarned && mounted) {
+      _recoveryWarned = true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(t('Unsaved changes cannot be protected against a crash, so save often: {error}', {'error': error})),
+          duration: const Duration(seconds: 10),
+        ),
+      );
+    }
+  }
+
+  /// Offers the documents left by a crash. They are only opened when the
+  /// user agrees, so one that crashes the app cannot do so at every start.
+  Future<void> _offerRecovery(List<RecoveredCopy> copies) async {
+    final names = [for (final c in copies.take(8)) '• ${c.title}', if (copies.length > 8) '…'].join('\n');
+    final choice = await showChoice<String>(
+      context,
+      title: t('Restore unsaved changes?'),
+      message: '${t('Akshara did not close normally. These documents had unsaved changes:')}\n$names',
+      choices: [
+        DialogChoice(t('Delete them'), 'delete', destructive: true),
+        DialogChoice(t('Later'), 'later'),
+        DialogChoice(t('Restore'), 'restore', primary: true),
+      ],
+    );
+    for (final copy in copies) {
+      if (!mounted) return;
+      try {
+        if (choice == 'delete') {
+          copy.delete();
+        } else if (choice == 'restore') {
+          await _restore(copy);
+        }
+      } on CoreError catch (e) {
+        if (mounted) await showError(context, t('Cannot open {name}', {'name': copy.title}), e);
+      } on FileSystemException catch (e) {
+        if (mounted) await showError(context, copy.title, e.osError?.message ?? e.message);
+      }
+    }
+  }
+
+  Future<void> _restore(RecoveredCopy copy) async {
+    final r = await coreAsync({'op': 'open', 'path': copy.file.path}) as Map<String, dynamic>;
+    final kind = DocKind.parse(r['kind'] as String);
+    // Saving asks where, so that it does not silently replace the original,
+    // which may have been changed since.
+    final doc = OpenDoc(r['doc'] as int, kind, null)
+      ..importedFrom = copy.source
+      ..untitledNumber = ++_untitled;
+    core({'op': 'mark_modified', 'doc': doc.handle});
+    if (kind == DocKind.math) doc.markModified();
+    doc.refresh();
+    if (!mounted) {
+      doc.close();
+      return;
+    }
+    _add(doc);
+    // The old copy is needed until there is a new one.
+    await _protect();
+    if (_recovery?.hasCopy(doc) ?? false) copy.delete();
+  }
+
+  /// The window is being closed or the app quit: asks about every document
+  /// with unsaved changes first.
+  Future<ui.AppExitResponse> _requestExit() async {
+    if (_exiting) return ui.AppExitResponse.cancel; // already asking
+    _exiting = true;
+    try {
+      final answered = <OpenDoc>{};
+      while (true) {
+        final next = _docs.where((d) => !answered.contains(d) && (d.modified || d.saving != null)).firstOrNull;
+        if (next == null) break;
+        if (!await _mayDiscard(next)) return ui.AppExitResponse.cancel;
+        answered.add(next);
+      }
+      await _recovery?.end(_docs);
+      return ui.AppExitResponse.exit;
+    } finally {
+      _exiting = false;
+    }
+  }
+
+  /// Whether [doc] may be closed: it has no unsaved changes, or the user
+  /// saved or gave them up.
+  Future<bool> _mayDiscard(OpenDoc doc) async {
+    if (!_asking.add(doc)) return false; // already asking
+    try {
+      // A save that fails leaves the document modified.
+      await doc.saving?.catchError((_) {});
+      if (!mounted || !_docs.contains(doc)) return false;
+      if (!doc.modified) return true;
+      setState(() => _active = _docs.indexOf(doc));
+      final choice = await showChoice<String>(
+        context,
+        title: t('Save changes to "{name}"?', {'name': doc.title}),
+        message: t('Your changes will be lost if you don\'t save them.'),
+        choices: [
+          DialogChoice(t('Don\'t save'), 'discard', destructive: true),
+          DialogChoice(t('Cancel'), 'cancel'),
+          DialogChoice(t('Save'), 'save', primary: true),
+        ],
+      );
+      if (!mounted || choice == null || choice == 'cancel') return false;
+      if (choice == 'discard') return true;
+      setState(() => _active = _docs.indexOf(doc));
+      return await save();
+    } finally {
+      _asking.remove(doc);
+    }
   }
 
   final _screenKey = GlobalKey();
@@ -328,6 +477,7 @@ class ShellState extends State<Shell> {
     }
     try {
       await doc.saveTo(target);
+      if (!doc.modified) _recovery?.forget(doc);
       widget.settings.addRecent(target);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -347,26 +497,17 @@ class ShellState extends State<Shell> {
 
   Future<void> closeDoc(int index) async {
     final doc = _docs[index];
-    if (doc.modified) {
-      setState(() => _active = index);
-      final choice = await showChoice<String>(
-        context,
-        title: t('Save changes to "{name}"?', {'name': doc.title}),
-        message: t('Your changes will be lost if you don\'t save them.'),
-        choices: [
-          DialogChoice(t('Don\'t save'), 'discard', destructive: true),
-          DialogChoice(t('Cancel'), 'cancel'),
-          DialogChoice(t('Save'), 'save', primary: true),
-        ],
-      );
-      if (choice == null || choice == 'cancel') return;
-      if (choice == 'save' && !await save()) return;
-    }
+    if (!await _mayDiscard(doc)) return;
+    // Other documents may have been opened or closed in the meantime.
+    final at = _docs.indexOf(doc);
+    if (!mounted || at < 0) return;
     doc.removeListener(_onDocChanged);
     doc.close();
+    _recovery?.forget(doc);
     CoreImages.instance.forget(doc.handle);
     setState(() {
-      _docs.removeAt(index);
+      _docs.removeAt(at);
+      if (at < _active) _active--;
       if (_active >= _docs.length) _active = _docs.length - 1;
     });
   }
@@ -437,49 +578,57 @@ class ShellState extends State<Shell> {
         },
         meta ? translitShortcutMac : translitShortcut: TranslitSettings.instance.toggle,
       },
-      child: RepaintBoundary(
-        key: _screenKey,
-        child: Scaffold(
-          key: _scaffold,
-          endDrawer: Drawer(
-            width: 440,
-            child: SafeArea(
-              child: ChatPanel(
-                onNewDocument: (h) {
-                  _scaffold.currentState?.closeEndDrawer();
-                  adoptDocument(h, DocKind.writer);
-                },
-                onClose: () => _scaffold.currentState?.closeEndDrawer(),
+      child: PopScope(
+        // Android's back button closes the app like a window.
+        canPop: !_docs.any((d) => d.modified || d.saving != null),
+        onPopInvokedWithResult: (didPop, _) async {
+          if (!didPop && await _requestExit() == ui.AppExitResponse.exit) await SystemNavigator.pop();
+        },
+        child: RepaintBoundary(
+          key: _screenKey,
+          child: Scaffold(
+            key: _scaffold,
+            endDrawer: Drawer(
+              width: 440,
+              child: SafeArea(
+                child: ChatPanel(
+                  onNewDocument: (h) {
+                    _scaffold.currentState?.closeEndDrawer();
+                    adoptDocument(h, DocKind.writer);
+                  },
+                  onClose: () => _scaffold.currentState?.closeEndDrawer(),
+                ),
               ),
             ),
-          ),
-          body: SafeArea(
-            child: Column(
-              children: [
-                _tabBar(theme),
-                const Divider(height: 1),
-                Expanded(
-                  child: IndexedStack(
-                    index: _active + 1,
-                    children: [
-                      HomeScreen(
-                        shell: this,
-                        recent: widget.settings.recentFiles,
-                      ),
-                      for (final d in _docs)
-                        KeyedSubtree(
-                          key: ObjectKey(d),
-                          child: switch (d.kind) {
-                            DocKind.writer => WriterPage(doc: d, onNewDocument: (h) => adoptDocument(h, DocKind.writer)),
-                            DocKind.calc => CalcPage(doc: d),
-                            DocKind.impress || DocKind.draw => DrawPage(doc: d),
-                            DocKind.math => MathPage(doc: d),
-                          },
+            body: SafeArea(
+              child: Column(
+                children: [
+                  _tabBar(theme),
+                  const Divider(height: 1),
+                  const UpdateBanner(),
+                  Expanded(
+                    child: IndexedStack(
+                      index: _active + 1,
+                      children: [
+                        HomeScreen(
+                          shell: this,
+                          recent: widget.settings.recentFiles,
                         ),
-                    ],
+                        for (final d in _docs)
+                          KeyedSubtree(
+                            key: ObjectKey(d),
+                            child: switch (d.kind) {
+                              DocKind.writer => WriterPage(doc: d, onNewDocument: (h) => adoptDocument(h, DocKind.writer)),
+                              DocKind.calc => CalcPage(doc: d),
+                              DocKind.impress || DocKind.draw => DrawPage(doc: d),
+                              DocKind.math => MathPage(doc: d),
+                            },
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -623,6 +772,7 @@ class ShellState extends State<Shell> {
       applicationLegalese: t(
         'Licensed under the Apache License 2.0. An independent implementation of the OpenDocument formats used by Apache OpenOffice; not affiliated with the Apache Software Foundation. Fonts: Google Noto (SIL Open Font License 1.1).',
       ),
+      children: const [SizedBox(width: 480, child: UpdateSettings())],
     );
   }
 }
@@ -803,6 +953,7 @@ class HomeScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 28),
+              const UpdateQuestion(),
               Text(t('Create'), style: theme.textTheme.titleMedium),
               const SizedBox(height: 12),
               Wrap(

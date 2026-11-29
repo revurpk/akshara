@@ -105,6 +105,9 @@ dynamic core(Map<String, Object?> request) {
   final req = b.alloc(bytes.length);
   final outLen = b.alloc(sizeOf<Size>()).cast<Size>();
   if (req.address == 0 || outLen.address == 0) {
+    // Freeing null does nothing.
+    b.free(req, bytes.length);
+    b.free(outLen.cast<Uint8>(), sizeOf<Size>());
     throw CoreError('limit', 'Request is too large');
   }
   Pointer<Uint8> out = nullptr;
@@ -113,6 +116,7 @@ dynamic core(Map<String, Object?> request) {
     req.asTypedList(bytes.length).setAll(0, bytes);
     out = b.call(req, bytes.length, outLen);
     n = outLen.value;
+    if (out.address == 0) throw CoreError('limit', 'Not enough memory');
     final text = utf8.decode(out.asTypedList(n));
     final response = jsonDecode(text) as Map<String, dynamic>;
     if (response['ok'] == true) {

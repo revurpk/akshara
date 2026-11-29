@@ -582,3 +582,181 @@ fn voice_transcribes_a_file_with_a_real_model() {
     assert_eq!(status["state"], json!("done"), "{status}");
     assert!(status["text"].as_str().unwrap_or("").to_lowercase().contains("ask not"), "{status}");
 }
+
+// ---- hostile files and slow operations -----------------------------------
+
+const ODF_NS: &str = "xmlns:office='urn:oasis:names:tc:opendocument:xmlns:office:1.0' \
+    xmlns:text='urn:oasis:names:tc:opendocument:xmlns:text:1.0' xmlns:draw='urn:oasis:names:tc:opendocument:xmlns:drawing:1.0' \
+    xmlns:xlink='http://www.w3.org/1999/xlink' xmlns:svg='urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0'";
+
+/// A text document with one SVG picture.
+fn odt_with_svg(name: &str, body: &str) -> String {
+    let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='10' height='10'>{body}</svg>");
+    let content = format!(
+        "<office:document-content {ODF_NS}><office:body><office:text><text:p><draw:frame svg:width='1cm' svg:height='1cm'>\
+         <draw:image xlink:href='Pictures/a.svg'/></draw:frame></text:p></office:text></office:body></office:document-content>"
+    );
+    let mut p = office_odf::Package::new(office_odf::ns::MIME_ODT);
+    p.insert("content.xml", content.into_bytes()).expect("content");
+    p.insert("Pictures/a.svg", svg.into_bytes()).expect("picture");
+    let path = temp(name);
+    std::fs::write(&path, p.write().expect("package")).expect("write");
+    path
+}
+
+/// Runs `work` with the stack size of the app's background threads.
+fn on_small_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new().stack_size(1 << 20).spawn(work).expect("thread").join().expect("no panic")
+}
+
+#[test]
+fn hostile_svg_pictures_neither_crash_nor_use_up_the_memory() {
+    let rect = "<rect width='9' height='9'/>";
+    let chain = |n: usize, k: usize| -> String {
+        let links: String = (1..=n)
+            .map(|i| format!("<mask id='m{i}'>{}</mask>", format!("<rect width='9' height='9' mask='url(#m{})'/>", i - 1).repeat(k)))
+            .collect();
+        format!("<mask id='m0'>{rect}</mask>{links}<rect width='9' height='9' mask='url(#m{n})'/>")
+    };
+    for (i, body) in [
+        format!("{}{rect}{}", "<g opacity='.5'>".repeat(1000), "</g>".repeat(1000)),
+        chain(20_000, 1),
+        chain(9, 10),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = odt_with_svg(&format!("hostile{i}.odt"), &body);
+        let doc = on_small_stack(move || ok(json!({"op": "open", "path": path})));
+        ok(json!({"op": "writer.get", "doc": doc["doc"]}));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn opening_a_document_never_opens_files_named_in_its_pictures() {
+    let pipe = temp("canary");
+    let _ = std::fs::remove_file(&pipe);
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().expect("mkfifo").success());
+    // Opening a pipe to write only returns once somebody opens it to read.
+    let (send, opened) = std::sync::mpsc::channel();
+    let writer = pipe.clone();
+    std::thread::spawn(move || send.send(std::fs::OpenOptions::new().write(true).open(writer).is_ok()));
+    let path = odt_with_svg("reads.odt", &format!("<image width='5' height='5' xlink:href='{pipe}'/>"));
+    let doc = ok(json!({"op": "open", "path": path}));
+    ok(json!({"op": "save", "doc": doc["doc"], "path": temp("reads.docx")})); // draws the picture
+    assert!(opened.recv_timeout(std::time::Duration::from_millis(500)).is_err(), "the pipe was opened");
+    // The pipe itself is not a document either.
+    let odt = temp("pipe.odt");
+    let _ = std::fs::remove_file(&odt);
+    std::fs::rename(&pipe, &odt).expect("rename");
+    assert_eq!(err_kind(json!({"op": "open", "path": odt})), "invalid");
+}
+
+#[test]
+fn hostile_formula_files_do_not_crash() {
+    for (i, source) in ["}".repeat(40_000), format!("{}x{}", "{".repeat(20_000), "}".repeat(20_000)), format!("x{}", "^a".repeat(40_000))]
+        .into_iter()
+        .enumerate()
+    {
+        let path = temp(&format!("hostile{i}.mml"));
+        let text = format!("<math xmlns='http://www.w3.org/1998/Math/MathML'><semantics><mi>x</mi><annotation encoding='StarMath 5.0'>{source}</annotation></semantics></math>");
+        std::fs::write(&path, text).expect("write");
+        on_small_stack(move || {
+            let doc = ok(json!({"op": "open", "path": path}))["doc"].clone();
+            // Not parsed here: serde_json refuses the depth that Dart accepts.
+            for op in ["math.get", "math.mathml"] {
+                let response = akshara::handle(json!({"op": op, "doc": doc}).to_string().as_bytes());
+                assert!(response.starts_with(b"{\"ok\":true"), "{op}");
+            }
+        });
+    }
+}
+
+#[test]
+fn waiting_for_the_network_or_files_does_not_hold_up_other_requests() {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", server.local_addr().expect("address"));
+    let waiting = std::thread::spawn(move || call(json!({"op": "ai.models", "url": url})));
+    // The request has arrived and is never answered.
+    let connection = server.accept().expect("accept");
+    let start = std::time::Instant::now();
+    ok(json!({"op": "new", "kind": "writer"}));
+    assert!(start.elapsed().as_secs() < 2, "took {:?}", start.elapsed());
+    assert!(!waiting.is_finished());
+    drop(connection);
+    assert_eq!(waiting.join().expect("no panic")["ok"], false);
+}
+
+#[test]
+fn a_failed_save_leaves_the_document_modified() {
+    let doc = ok(json!({"op": "new", "kind": "writer"}))["doc"].clone();
+    ok(json!({"op": "writer.set_text", "doc": doc, "para": {"block": 0}, "text": "important"}));
+    let modified = || ok(json!({"op": "info", "doc": doc}))["modified"].clone();
+    assert_eq!(modified(), true);
+
+    // A recovery copy does not count as saving.
+    let copy = temp("copy.odt");
+    ok(json!({"op": "snapshot", "doc": doc, "path": copy, "info": {"title": "T"}}));
+    assert_eq!(modified(), true);
+    assert_eq!(std::fs::read_to_string(format!("{copy}.json")).expect("info"), r#"{"title":"T"}"#);
+    let restored = ok(json!({"op": "open", "path": copy}))["doc"].clone();
+    assert_eq!(ok(json!({"op": "info", "doc": restored}))["modified"], false);
+    ok(json!({"op": "mark_modified", "doc": restored}));
+    assert_eq!(ok(json!({"op": "info", "doc": restored}))["modified"], true);
+
+    assert_eq!(err_kind(json!({"op": "save", "doc": doc, "path": temp("no-such-folder/x.odt")})), "io");
+    assert_eq!(modified(), true);
+    assert_eq!(ok(json!({"op": "save", "doc": doc, "path": temp("exported.txt")}))["modified"], true);
+    assert_eq!(ok(json!({"op": "save", "doc": doc, "path": temp("saved.odt")}))["modified"], false);
+    assert_eq!(modified(), false);
+}
+
+#[test]
+fn saving_while_editing_never_loses_the_modified_mark() {
+    let doc = ok(json!({"op": "new", "kind": "writer"}))["doc"].clone();
+    let edit = |n: usize| ok(json!({"op": "writer.set_text", "doc": doc, "para": {"block": 0}, "text": format!("text {n}")}));
+    edit(0);
+    let path = temp("busy.odt");
+    let saver = {
+        let (doc, path) = (doc.clone(), path.clone());
+        std::thread::spawn(move || {
+            for _ in 0..50 {
+                ok(json!({"op": "save", "doc": doc, "path": path}));
+            }
+        })
+    };
+    let mut n = 0;
+    while !saver.is_finished() {
+        n += 1;
+        edit(n);
+    }
+    saver.join().expect("no panic");
+    edit(n + 1);
+    assert_eq!(ok(json!({"op": "info", "doc": doc}))["modified"], true);
+    assert_eq!(ok(json!({"op": "save", "doc": doc, "path": path}))["modified"], false);
+}
+
+#[test]
+fn buffers_are_aligned_and_the_length_need_not_be() {
+    for len in [1, 8, 100, 4097] {
+        let p = akshara_alloc(len);
+        assert_eq!(p as usize % 16, 0);
+        #[allow(unsafe_code)]
+        unsafe {
+            akshara_free(p, len)
+        };
+    }
+    assert!(akshara_alloc(0).is_null());
+    assert!(akshara_alloc(usize::MAX).is_null());
+    let mut space = [0u8; 24];
+    let request = br#"{"op":"version"}"#;
+    #[allow(unsafe_code)]
+    unsafe {
+        let out_len = space.as_mut_ptr().add(1).cast::<usize>();
+        let out = akshara_call(request.as_ptr(), request.len(), out_len);
+        let len = out_len.read_unaligned();
+        assert!(std::slice::from_raw_parts(out, len).starts_with(b"{\"ok\":true"));
+        akshara_free(out, len);
+    }
+}

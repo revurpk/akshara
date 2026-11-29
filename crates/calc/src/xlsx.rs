@@ -286,11 +286,11 @@ impl SheetReader<'_> {
         let mut next_row = 0u32;
         for row in xml.child("x:sheetData").into_iter().flat_map(|d| d.children_named("x:row")) {
             let row_index = row.attr("r").and_then(|r| r.parse::<u32>().ok()).map(|r| r.saturating_sub(1)).unwrap_or(next_row);
-            next_row = row_index + 1;
+            next_row = row_index.saturating_add(1);
             let mut next_col = 0u32;
             for c in row.children_named("x:c") {
                 let addr = c.attr("r").and_then(CellAddr::parse).unwrap_or(CellAddr::new(row_index, next_col));
-                next_col = addr.col + 1;
+                next_col = addr.col.saturating_add(1);
                 if addr.row >= MAX_ROWS || addr.col >= MAX_COLS {
                     continue;
                 }

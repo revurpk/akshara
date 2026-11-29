@@ -355,29 +355,43 @@ class _PrintPreviewState extends State<PrintPreview> {
           }
           return;
         }
-        final dir = Directory.systemTemp.createTempSync('akshara-pdf-');
-        final pdf = '${dir.path}${Platform.pathSeparator}${_safeName(_job.title ?? 'document')}.pdf';
-        await _writePdf(pdf);
-        if (_systemDialog) {
-          final result = Platform.isMacOS
-              ? printMac(title: title, pdfPath: pdf, widthPt: src.width, heightPt: src.height)
-              : await printGtk(title: title, pdfPath: pdf, widthPt: src.width, heightPt: src.height, paper: src.paper);
-          if (result == SystemPrintResult.printed) {
-            messenger?.showSnackBar(SnackBar(content: Text(t('Sent to the printer.'))));
-            navigator.pop();
+        final dir = Directory.systemTemp.createTempSync(_pdfPrefix);
+        // A viewer may need the file for as long as it is open, so that one
+        // is deleted later (see deleteOldPrintFiles).
+        var keep = false;
+        try {
+          final pdf = '${dir.path}${Platform.pathSeparator}${_safeName(_job.title ?? 'document')}.pdf';
+          await _writePdf(pdf);
+          if (_systemDialog) {
+            final result = Platform.isMacOS
+                ? printMac(title: title, pdfPath: pdf, widthPt: src.width, heightPt: src.height)
+                : await printGtk(title: title, pdfPath: pdf, widthPt: src.width, heightPt: src.height, paper: src.paper);
+            if (result == SystemPrintResult.printed) {
+              messenger?.showSnackBar(SnackBar(content: Text(t('Sent to the printer.'))));
+              navigator.pop();
+            }
+            return;
           }
-          return;
+          if (_canSpool) {
+            final args = [if (_printer != null) ...['-d', _printer!], '-n', '$_copies', '-t', _job.title ?? 'Akshara', pdf];
+            final r = await Process.run('lp', args);
+            if (r.exitCode != 0) throw CoreError('io', (r.stderr as String).trim());
+            messenger?.showSnackBar(SnackBar(content: Text(t('Sent {n} page(s) to the printer.', {'n': _pageKeys.length}))));
+          } else {
+            keep = true;
+            await _openInViewer(pdf);
+            messenger?.showSnackBar(SnackBar(content: Text(t('Opened in your PDF viewer; print from there.'))));
+          }
+          navigator.pop();
+        } finally {
+          if (!keep) {
+            try {
+              dir.deleteSync(recursive: true);
+            } on FileSystemException {
+              // Deleted later.
+            }
+          }
         }
-        if (_canSpool) {
-          final args = [if (_printer != null) ...['-d', _printer!], '-n', '$_copies', '-t', _job.title ?? 'Akshara', pdf];
-          final r = await Process.run('lp', args);
-          if (r.exitCode != 0) throw CoreError('io', (r.stderr as String).trim());
-          messenger?.showSnackBar(SnackBar(content: Text(t('Sent {n} page(s) to the printer.', {'n': _pageKeys.length}))));
-        } else {
-          await _openInViewer(pdf);
-          messenger?.showSnackBar(SnackBar(content: Text(t('Opened in your PDF viewer; print from there.'))));
-        }
-        navigator.pop();
       });
 
   Future<void> _exportPdf() async {
@@ -521,6 +535,26 @@ class _PrintPreviewState extends State<PrintPreview> {
         ),
       ),
     );
+  }
+}
+
+const _pdfPrefix = 'akshara-pdf-';
+
+/// Deletes print files (copies of documents) that were left in the system's
+/// temporary folder more than a day ago.
+void deleteOldPrintFiles() {
+  try {
+    for (final entry in Directory.systemTemp.listSync(followLinks: false)) {
+      final name = entry.path.split(Platform.pathSeparator).last;
+      if (entry is! Directory || !(name.startsWith(_pdfPrefix) || name.startsWith('akshara-print-'))) continue;
+      try {
+        if (DateTime.now().difference(entry.statSync().modified).inHours >= 24) entry.deleteSync(recursive: true);
+      } on FileSystemException {
+        // In use, or another user's.
+      }
+    }
+  } on FileSystemException {
+    // The folder cannot be listed.
   }
 }
 

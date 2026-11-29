@@ -193,8 +193,26 @@ C ABI carrying JSON.
   them, so no call blocks the UI. The Whisper model is loaded once per path,
   while the user is still speaking.
 
+- The registry lock is held only while a document is used. Opening, writing
+  files, drawing pictures, recording and Ollama requests happen outside it,
+  so they never hold up the UI. `save` serialises under the lock, clears
+  "modified", and writes the file without the lock; until that is complete
+  the document still counts as modified, and if it fails it is marked again.
+- Background tasks that panic or cannot start report an error to whoever
+  waits for them.
+
 ## The Flutter app
 
+- **core/recovery.dart** copies documents with unsaved changes every 30
+  seconds, and when the app goes to the background (`snapshot`). Each running
+  app holds a file lock, which the system releases when it ends in any way,
+  so copies of other sessions whose lock is free were left by a crash.
+- **core/update_check.dart** is the only code that uses the internet (see
+  [security.md](security.md)).
+- **main.dart** handles the request to close the window, quit, or (on
+  Android) go back, and asks about every document with unsaved changes. On
+  macOS closing the window is turned into quitting, so that the window is
+  still there to ask.
 - **native.dart** loads `libakshara` (or uses static linking on iOS and
   macOS), sends JSON, and runs slow calls (`open`, `save`) in a background
   isolate. The registry is process-wide, so isolates share documents.

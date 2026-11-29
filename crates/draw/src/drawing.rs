@@ -213,6 +213,11 @@ impl Drawing {
         self.modified = false;
     }
 
+    /// Marks the document as changed (for example because saving failed).
+    pub fn mark_modified(&mut self) {
+        self.modified = true;
+    }
+
     /// Whether there is something to undo.
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()

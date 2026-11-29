@@ -4,7 +4,7 @@ The Flutter UI talks to the Rust core through three C functions exported by
 `libakshara` (`crates/ffi`):
 
 ```c
-uint8_t *akshara_alloc(size_t len);                  /* buffer for a request */
+uint8_t *akshara_alloc(size_t len);                  /* buffer for a request, 16-byte aligned */
 void     akshara_free(uint8_t *ptr, size_t len);     /* free any buffer      */
 uint8_t *akshara_call(const uint8_t *req, size_t len, size_t *out_len);
 ```
@@ -41,7 +41,9 @@ Colours are `"#rrggbb"` strings, or `null` to reset.
 | `open` | `path` (kind from the extension: odt ott txt docx docm dotx / ods ots csv tsv xlsx xlsm xltx / odp otp / odg otg / odf otf mml; `.doc`/`.xls`/`.ppt`/`.pptx` give an `unsupported` error) | `{doc, kind}` |
 | `save` | `doc`, `path` (format from the extension: writer odt docx txt html md / calc ods xlsx csv tsv / impress odp / draw odg / impress and draw also svg png txt / math odf mml), `sheet?`, `sanitize?` (CSV), `page?` (svg, png) | info; odt, docx, ods, xlsx, odp and odg clear "modified" |
 | `close` | `doc` | `true` if it was open |
-| `info` | `doc` | `{kind, modified, can_undo, can_redo, title}` |
+| `snapshot` | `doc`, `path`, `info?` (any JSON) | null: writes a copy for crash recovery, readable only by the user, and `info` to `<path>.json`; "modified" does not change |
+| `mark_modified` | `doc` | null (no effect on formulas, whose changes the app tracks) |
+| `info` | `doc` | `{kind, modified, can_undo, can_redo, title}`; `modified` stays true while a save is being written |
 | `undo` / `redo` | `doc` | `true` if something changed |
 | `set_title` | `doc`, `title` | |
 

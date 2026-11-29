@@ -60,7 +60,7 @@ val rustCoreTask = tasks.register<Exec>("buildRustCore") {
         "cargo", "ndk",
         "-t", "arm64-v8a", "-t", "armeabi-v7a", "-t", "x86_64",
         "-o", file("src/main/jniLibs").absolutePath,
-        "build", "--release", "-p", "akshara-ffi",
+        "build", "--release", "--locked", "-p", "akshara-ffi",
     )
     onlyIf { !project.hasProperty("skipRustCore") }
 }

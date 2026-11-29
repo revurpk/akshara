@@ -36,7 +36,7 @@ sed -i "s/akshara-$old-/akshara-$new-/g" docs/installing.md
 if command -v cargo &> /dev/null; then
     cargo update --workspace --offline --quiet
 else
-    sed -i -E "/^name = \"(office-[a-z]+|akshara-ffi|icongen)\"$/{n;s/^version = \"$old\"/version = \"$new\"/}" Cargo.lock
+    sed -i -E "/^name = \"(office-[a-z]+|akshara-ffi|icongen|fatlib)\"$/{n;s/^version = \"$old\"/version = \"$new\"/}" Cargo.lock
 fi
 
 echo "Version $old -> $new (build $build)"

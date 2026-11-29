@@ -35,6 +35,7 @@ pub mod mermaid;
 pub mod model;
 pub mod odg;
 pub mod render;
+mod svg;
 
 pub use drawing::{layout_shapes, Drawing, DrawingKind, Layout, DRAWING_SIZE, MAX_PAGES, SLIDE_SIZE};
 pub use figure::Figure;

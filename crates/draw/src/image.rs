@@ -16,16 +16,6 @@ pub const MAX_IMAGE_SIDE: u32 = 30_000;
 /// Most pixels of a raster picture (decoding needs 4 bytes per pixel).
 pub const MAX_IMAGE_PIXELS: u64 = 64 << 20;
 
-/// Refuses SVG with entity declarations: unlike the ODF parser, the SVG
-/// parser accepts a DTD, so entity expansion ("billion laughs") is cut off
-/// here.
-pub fn check_svg(bytes: &[u8]) -> Result<()> {
-    if bytes.windows(8).any(|w| w == b"<!ENTITY") {
-        return Err(OdfError::unsupported("SVG pictures with entity declarations"));
-    }
-    Ok(())
-}
-
 /// Picture file formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -124,10 +114,7 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
 
 /// Pixel size of an SVG from its `width`/`height` or `viewBox`.
 fn svg_size(bytes: &[u8]) -> Result<(u32, u32)> {
-    check_svg(bytes)?;
-    let opt = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_data(bytes, &opt).map_err(|e| OdfError::invalid(format!("invalid SVG image: {e}")))?;
-    let size = tree.size();
+    let size = crate::svg::with_tree(bytes, None, |tree| Ok(tree.size()))?;
     Ok((size.width().ceil() as u32, size.height().ceil() as u32))
 }
 

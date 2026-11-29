@@ -11,6 +11,9 @@ office-odf.workspace = true
 serde.workspace = true
 # Already in the workspace through icongen: no new downloads. Pure Rust.
 resvg = { version = "0.50", default-features = false, features = ["text"] }
+# The same versions usvg uses (no new downloads), to check SVG before usvg.
+roxmltree = "0.21"
+simplecss = "0.2"
 fontdb = { version = "0.24", default-features = false, features = ["std", "fs"] }
 imagesize = "0.15"
 

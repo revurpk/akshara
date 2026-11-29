@@ -542,6 +542,11 @@ impl Workbook {
         self.modified = false;
     }
 
+    /// Marks the document as changed (for example because saving failed).
+    pub fn mark_modified(&mut self) {
+        self.modified = true;
+    }
+
     // ---- environment ----------------------------------------------------------
 
     /// Pins `NOW()`/`TODAY()` to a fixed serial number (for reproducible tests).

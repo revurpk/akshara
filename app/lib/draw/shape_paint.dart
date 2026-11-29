@@ -34,7 +34,7 @@ class CoreImages extends ChangeNotifier {
   static final CoreImages instance = CoreImages._();
 
   final Map<String, ui.Image> _images = {};
-  final Set<String> _loading = {};
+  final Map<String, Future<void>> _loading = {};
   final Set<String> _failed = {};
 
   /// The picture, or null while it is loading (listeners are notified when
@@ -42,30 +42,39 @@ class CoreImages extends ChangeNotifier {
   ui.Image? get(int doc, String id) {
     final key = '$doc:$id';
     final image = _images[key];
-    if (image == null && !_loading.contains(key) && !_failed.contains(key)) {
-      _load(doc, id);
-    }
+    if (image == null && !_failed.contains(key)) _load(doc, id);
     return image;
   }
 
   /// Whether a picture could not be decoded.
   bool failed(int doc, String id) => _failed.contains('$doc:$id');
 
-  Future<void> _load(int doc, String id) async {
+  Future<void> _load(int doc, String id) {
     final key = '$doc:$id';
-    _loading.add(key);
+    return _loading[key] ??= _read(doc, id, key);
+  }
+
+  Future<void> _read(int doc, String id, String key) async {
+    ui.Image? image;
     try {
-      final r = core({'op': 'image.data', 'doc': doc, 'id': id}) as Map<String, dynamic>;
-      final bytes = base64Decode(r['data'] as String);
-      final codec = await ui.instantiateImageCodec(bytes);
-      final frame = await codec.getNextFrame();
-      _images[key] = frame.image;
+      // In the background: drawing a complex SVG takes a while.
+      final r = await coreAsync({'op': 'image.data', 'doc': doc, 'id': id}) as Map<String, dynamic>;
+      final codec = await ui.instantiateImageCodec(base64Decode(r['data'] as String));
+      image = (await codec.getNextFrame()).image;
+      codec.dispose();
     } catch (_) {
-      _failed.add(key);
-    } finally {
-      _loading.remove(key);
-      notifyListeners();
+      // Shown as a picture that cannot be decoded.
     }
+    if (_loading.remove(key) == null) {
+      image?.dispose(); // forgotten while it was loading
+      return;
+    }
+    if (image != null) {
+      _images[key] = image;
+    } else {
+      _failed.add(key);
+    }
+    notifyListeners();
   }
 
   /// Loads pictures before painting off screen (printing).
@@ -83,6 +92,7 @@ class CoreImages extends ChangeNotifier {
       if (drop) v.dispose();
       return drop;
     });
+    _loading.removeWhere((k, _) => k.startsWith('$doc:'));
     _failed.removeWhere((k) => k.startsWith('$doc:'));
   }
 }

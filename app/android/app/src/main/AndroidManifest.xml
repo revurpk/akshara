@@ -2,6 +2,9 @@
     <!-- Voice input with the system's on-device speech recogniser (asked for
          only when the user starts dictating with that engine). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- Looking for a new version (lib/core/update_check.dart, only if the
+         user wants it) and Ollama on this device. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="Akshara"
         android:name="${applicationName}"

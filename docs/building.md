@@ -64,7 +64,7 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
 | Visual Studio 2022 C++ tools + CMake | stops with instructions; `-InstallVsBuildTools` installs them (UAC prompt) |
 | Rust (MSVC, 1.85+) | installs rustup per user (`~\.cargo`) |
 | Git | unpacks MinGit into the tools folder |
-| Flutter (Dart 3.14+) | unpacks the current stable SDK into the tools folder |
+| Flutter (Dart 3.14+) | unpacks the current stable SDK into the tools folder (the release workflow installs a fixed version first) |
 | Inno Setup 6 | installs it per user into the tools folder |
 
 Fetched tools go to `%LOCALAPPDATA%\Akshara\build-tools` (change with

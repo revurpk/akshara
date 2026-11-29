@@ -30,7 +30,7 @@ else
     scripts/build-native.sh ios
 fi
 cd app
-{ flutter pub get --offline >/dev/null || flutter pub get; }
+{ flutter pub get --enforce-lockfile --offline >/dev/null || flutter pub get --enforce-lockfile; }
 if $unsigned; then
     flutter build ios --release --no-codesign
     rm -rf build/ios/unsigned && mkdir -p build/ios/unsigned/Payload ../dist

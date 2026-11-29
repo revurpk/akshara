@@ -72,6 +72,12 @@ class OpenDoc extends ChangeNotifier {
   bool canUndo = false;
   bool canRedo = false;
 
+  /// Grows with every edit (and possibly more often).
+  int edits = 0;
+
+  /// Whether [close] was called; the handle is invalid then.
+  bool closed = false;
+
   /// Sheet shown by Calc (used when saving CSV), or slide / page shown
   /// by Impress and Draw (used when exporting a picture).
   int currentSheet = 0;
@@ -112,25 +118,44 @@ class OpenDoc extends ChangeNotifier {
 
   /// Re-reads modified/undo state from the core and notifies listeners.
   void refresh() {
+    edits++;
     try {
       final info = core({'op': 'info', 'doc': handle}) as Map<String, dynamic>;
       final m = info['modified'] == true, u = info['can_undo'] == true, r = info['can_redo'] == true;
-      if (m != modified || u != canUndo || r != canRedo) {
-        modified = m;
-        canUndo = u;
-        canRedo = r;
-      }
+      // The core does not keep track of changes to formulas.
+      if (kind != DocKind.math) modified = m;
+      canUndo = u;
+      canRedo = r;
     } catch (_) {}
     notifyListeners();
   }
 
   /// Marks the formula as changed (Math has no core-side undo history).
   void markModified() {
+    edits++;
     modified = true;
     notifyListeners();
   }
 
+  /// Completes when no save is running.
+  Future<void>? saving;
+
+  /// Saves to [target], after any save that is still running.
   Future<void> saveTo(String target) async {
+    while (saving != null) {
+      await saving!.catchError((_) {});
+    }
+    final save = _saveTo(target);
+    saving = save;
+    try {
+      await save;
+    } finally {
+      saving = null;
+    }
+  }
+
+  Future<void> _saveTo(String target) async {
+    final savedEdits = edits;
     await coreAsync({'op': 'save', 'doc': handle, 'path': target, 'sheet': currentSheet, 'page': currentSheet});
     final ext = extensionOf(target);
     // Native formats, MathML (which embeds the formula source) and Word /
@@ -139,7 +164,8 @@ class OpenDoc extends ChangeNotifier {
     // and "modified" state alone.
     if (keepsEverything(ext)) {
       path = target;
-      if (kind == DocKind.math) modified = false;
+      // Not if the formula was changed while it was being saved.
+      if (kind == DocKind.math && edits == savedEdits) modified = false;
     }
     refreshQuiet();
     notifyListeners();
@@ -155,6 +181,7 @@ class OpenDoc extends ChangeNotifier {
   }
 
   void close() {
+    closed = true;
     try {
       core({'op': 'close', 'doc': handle});
     } catch (_) {}

@@ -35,6 +35,20 @@ fn next_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Runs `work` on a new thread. If that fails or `work` panics, `failed` is
+/// called, so that nobody waits forever for a result.
+fn spawn(failed: impl Fn(&str) + Clone + Send + 'static, work: impl FnOnce() + Send + 'static) {
+    let on_panic = failed.clone();
+    let started = std::thread::Builder::new().spawn(move || {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err() {
+            on_panic("internal error");
+        }
+    });
+    if let Err(e) = started {
+        failed(&format!("cannot start a background task: {e}"));
+    }
+}
+
 /// Most chat messages / characters accepted in one request.
 const MAX_MESSAGES: usize = 500;
 const MAX_CHAT_CHARS: usize = 1 << 20;
@@ -137,7 +151,8 @@ fn voice_start(a: &Map<String, Value>) -> R<Value> {
         s.insert(id, Session { phase: Phase::Recording(recorder), model: path.clone(), options: opts, cancel });
     }
     // Load the model while the user speaks.
-    std::thread::spawn(move || {
+    spawn(|_| {}, move || {
+        // An error is reported when the model is used.
         let _ = model(&path);
     });
     Ok(json!({ "session": id }))
@@ -156,8 +171,14 @@ fn voice_file(a: &Map<String, Value>) -> R<Value> {
     opts.cancel = Some(Arc::clone(&cancel));
     let id = next_id();
     lock(sessions()).insert(id, Session { phase: Phase::Transcribing, model: path.clone(), options: opts.clone(), cancel });
-    std::thread::spawn(move || transcribe(id, path, pcm, opts));
+    spawn(move |e| fail_session(id, e), move || transcribe(id, path, pcm, opts));
     Ok(json!({ "session": id }))
+}
+
+fn fail_session(id: u64, error: &str) {
+    if let Some(session) = lock(sessions()).get_mut(&id) {
+        session.phase = Phase::Failed(error.to_string());
+    }
 }
 
 fn transcribe(id: u64, path: PathBuf, pcm: Vec<f32>, opts: Options) {
@@ -204,13 +225,9 @@ fn voice_stop(a: &Map<String, Value>) -> R<Value> {
             }
         }
     };
-    std::thread::spawn(move || match recorder.finish() {
+    spawn(move |e| fail_session(id, e), move || match recorder.finish() {
         Ok(pcm) => transcribe(id, path, pcm, opts),
-        Err(e) => {
-            if let Some(session) = lock(sessions()).get_mut(&id) {
-                session.phase = Phase::Failed(e.0);
-            }
-        }
+        Err(e) => fail_session(id, &e.0),
     });
     Ok(Value::Null)
 }
@@ -277,7 +294,13 @@ fn ai_chat(a: &Map<String, Value>) -> R<Value> {
     let id = next_id();
     let cancel = Arc::new(AtomicBool::new(false));
     lock(jobs()).insert(id, Job { text: String::new(), done: false, error: None, cancel: Arc::clone(&cancel) });
-    std::thread::spawn(move || {
+    let failed = move |e: &str| {
+        if let Some(job) = lock(jobs()).get_mut(&id) {
+            job.done = true;
+            job.error = Some(e.to_string());
+        }
+    };
+    spawn(failed, move || {
         let result = office_ai::chat(&ep, &model, &messages, |piece| {
             if cancel.load(Ordering::Relaxed) {
                 return false;
@@ -317,4 +340,21 @@ fn ai_cancel(a: &Map<String, Value>) -> R<Value> {
         job.cancel.store(true, Ordering::Relaxed);
     }
     Ok(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_in_the_background_is_reported() {
+        let (send, receive) = std::sync::mpsc::channel();
+        spawn(move |e| send.send(e.to_string()).expect("send"), || {
+            // Also leaves the lock poisoned.
+            let _jobs = lock(jobs());
+            std::panic::panic_any("this panic is part of the test");
+        });
+        assert_eq!(receive.recv_timeout(std::time::Duration::from_secs(10)).as_deref(), Ok("internal error"));
+        assert!(ai_poll(json!({ "job": 0 }).as_object().expect("object")).is_err(), "the jobs can still be used");
+    }
 }

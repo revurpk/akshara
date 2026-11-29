@@ -241,3 +241,14 @@ fn saved_xlsx_has_office_structure() {
     assert!(!names.iter().any(|n| n.starts_with("META-INF")), "no ODF manifest");
     assert!(bytes.windows(19).position(|w| w == b"[Content_Types].xml").is_some_and(|p| p < 100), "content types first");
 }
+
+#[test]
+fn rows_beyond_the_sheet_are_dropped() {
+    // Found by fuzzing: the row after the largest number overflowed.
+    let sheet = format!(
+        "<worksheet {X}><sheetData><row r=\"1\"><c r=\"A1\"><v>7</v></c></row>\
+         <row r=\"4294967295\"><c><v>1</v></c></row><row><c><v>2</v></c></row><row><c><v>3</v></c></row></sheetData></worksheet>"
+    );
+    let wb = office_calc::load_xlsx(&xlsx("", &sheet), &Limits::default()).expect("loads");
+    assert!(!wb.is_modified());
+}

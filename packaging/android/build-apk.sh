@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 scripts/build-native.sh android
-(cd app && { flutter pub get --offline >/dev/null || flutter pub get; } && flutter build apk --release --split-per-abi -PskipRustCore)
+(cd app && { flutter pub get --enforce-lockfile --offline >/dev/null || flutter pub get --enforce-lockfile; } && flutter build apk --release --split-per-abi -PskipRustCore)
 version="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
 mkdir -p dist
 for apk in app/build/app/outputs/flutter-apk/app-*-release.apk; do

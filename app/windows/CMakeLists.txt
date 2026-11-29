@@ -86,7 +86,7 @@ if(DEFINED ENV{AKSHARA_PREBUILT_LIB})
 else()
   find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{USERPROFILE}/.cargo/bin" REQUIRED)
   add_custom_target(akshara_core ALL
-    COMMAND "${CARGO_EXECUTABLE}" build $<$<NOT:$<CONFIG:Debug>>:--release> -p akshara-ffi
+    COMMAND "${CARGO_EXECUTABLE}" build --locked $<$<NOT:$<CONFIG:Debug>>:--release> -p akshara-ffi
     WORKING_DIRECTORY "${AKSHARA_ROOT}"
     COMMENT "Building the Akshara Rust core"
     USES_TERMINAL VERBATIM)

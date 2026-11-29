@@ -23,8 +23,15 @@
 - UI strings go through `t('English text')`; add every new key to all
   tables in app/lib/l10n (test/l10n_test.dart enforces this).
 - The app must not use the network or need admin rights; do not add
-  plugins/packages that do. Sole exception: the opt-in AI chat talks to
-  Ollama over HTTP on loopback only (office-ai refuses any other host).
+  plugins/packages that do. Only two exceptions, both opt-in: the AI chat
+  talks to Ollama over HTTP on loopback only (office-ai refuses any other
+  host), and the update check (app/lib/core/update_check.dart) reads the
+  latest version number from one fixed GitHub address over HTTPS, sends
+  nothing about the user, and never downloads or installs anything.
+- SVG must only reach usvg/resvg through crates/draw/src/svg.rs, which
+  bounds depth and size first: a stack overflow or running out of memory
+  cannot be caught. Never hold the document registry lock (crates/ffi)
+  while waiting for files or the network.
 - Linux builds need the ALSA development files (`libasound2-dev`) for
   microphone capture. Real-model voice test: set AKSHARA_WHISPER_MODEL and
   AKSHARA_WHISPER_WAV (e.g. whisper.cpp's ggml-tiny.bin and jfk.wav).

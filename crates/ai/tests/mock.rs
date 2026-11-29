@@ -100,3 +100,34 @@ fn nothing_listening() {
     let ep = Endpoint::parse(&format!("http://127.0.0.1:{port}")).expect("endpoint");
     assert_eq!(list_models(&ep), Err(Error::NotRunning));
 }
+
+/// Accepts one connection and lets `reply` write to it until it fails.
+fn serve_raw(reply: impl Fn(&mut std::net::TcpStream) -> std::io::Result<()> + Send + 'static) -> Endpoint {
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = l.local_addr().expect("addr").port();
+    thread::spawn(move || {
+        let (mut s, _) = l.accept().expect("accept");
+        while reply(&mut s).is_ok() {}
+    });
+    Endpoint::parse(&format!("http://127.0.0.1:{port}")).expect("endpoint")
+}
+
+#[test]
+fn a_server_that_trickles_data_cannot_hold_the_model_list_up() {
+    let ep = serve_raw(|s| {
+        thread::sleep(std::time::Duration::from_millis(200));
+        s.write_all(b"x")
+    });
+    let start = std::time::Instant::now();
+    assert!(matches!(list_models(&ep), Err(Error::Io(_))));
+    let took = start.elapsed().as_secs();
+    assert!((8..20).contains(&took), "took {took} s");
+}
+
+#[test]
+fn endless_headers_are_refused() {
+    let line = serve_raw(|s| s.write_all(&[b'x'; 4096]));
+    assert!(list_models(&line).expect_err("long line").to_string().contains("too long"));
+    let many = serve_raw(|s| s.write_all(b"HTTP/1.1 200 OK\r\n"));
+    assert!(list_models(&many).expect_err("many headers").to_string().contains("too many headers"));
+}

@@ -28,6 +28,10 @@ use crate::symbols::{self, FontAttr, Keyword, Slot};
 pub const MAX_SOURCE_LEN: usize = 1 << 20;
 /// Deepest accepted nesting of terms.
 pub const MAX_DEPTH: usize = 96;
+/// Most levels of the resulting tree (a nested term can add several).
+pub const MAX_TREE_DEPTH: usize = 512;
+/// Most problems reported.
+const MAX_ERRORS: usize = 100;
 
 /// Parses a formula written in the StarMath command language.
 pub fn parse(src: &str) -> Parsed {
@@ -38,7 +42,16 @@ pub fn parse(src: &str) -> Parsed {
         };
     }
     let mut p = Parser { toks: tokenize(src), i: 0, errors: Vec::new(), depth: 0 };
-    let root = p.formula();
+    let mut root = p.formula();
+    // `MAX_DEPTH` bounds the parser's recursion, but repeated scripts and
+    // the like are attached in loops and deepen the tree as well. Everything
+    // that uses the tree (JSON, MathML, the renderer, drop) recurses.
+    if root.is_deeper_than(MAX_TREE_DEPTH) {
+        root.dismantle();
+        root = Node::Placeholder;
+        p.errors.truncate(MAX_ERRORS - 1);
+        p.errors.push(ParseError { pos: 0, message: "formula is nested too deeply".into() });
+    }
     Parsed { root, errors: p.errors }
 }
 
@@ -85,7 +98,7 @@ impl Parser {
 
     fn error(&mut self, message: impl Into<String>) {
         // Cap the list so pathological input cannot build a huge error vector.
-        if self.errors.len() < 100 {
+        if self.errors.len() < MAX_ERRORS {
             let pos = self.pos();
             self.errors.push(ParseError { pos, message: message.into() });
         }
@@ -109,24 +122,24 @@ impl Parser {
 
     // formula := line ("newline" line)*
     fn formula(&mut self) -> Node {
-        let mut rows = vec![self.line()];
+        let mut rows = Vec::new();
+        // The parts of the current line, split at stray closers.
+        let mut parts = vec![self.line()];
         loop {
             if self.peek_keyword() == Some(Keyword::Newline) {
                 self.bump();
-                rows.push(self.line());
+                rows.push(Node::row(std::mem::take(&mut parts)));
+                parts.push(self.line());
             } else if matches!(self.peek(), Tok::End) {
                 break;
             } else {
                 // A stray closer at top level: report it, skip it, carry on.
                 self.error("unexpected closing token");
                 self.bump();
-                let more = self.line();
-                if let Some(last) = rows.last_mut() {
-                    let prev = std::mem::replace(last, Node::Placeholder);
-                    *last = Node::row(vec![prev, more]);
-                }
+                parts.push(self.line());
             }
         }
+        rows.push(Node::row(parts));
         if rows.len() == 1 {
             rows.remove(0)
         } else {
@@ -1001,6 +1014,29 @@ mod tests {
         let parsed = parse(&deep);
         assert!(!parsed.errors.is_empty());
         assert!(parsed.errors.len() <= 100);
+        // Nothing may build a tree too deep for code that recurses, on the
+        // 1 MiB stack of the app's background threads.
+        let work = || {
+            for (open, close) in [
+                ("{", "}"), ("", "}"), ("", ")"), ("", "] "), ("(", ")"), ("sqrt{", "}"), ("{a over ", "}"), ("matrix{", "}"), ("left ( ", " right )"),
+                ("", " right )"), ("", "^a^b"), ("", "_a"), ("", " csup a"), ("", " over a"), ("a over ", ""), ("", " + a"), ("", " = a"), ("", "!"),
+                ("bold ", ""), ("- ", ""), ("nroot a ", ""), ("a^", ""), ("size 2 ", ""), ("hat ", ""), ("phantom ", ""), ("", " overbrace a"),
+                ("", " underbrace {a}"), ("sum from a ", ""), ("", " newline a"), ("stack{", "}"), ("", "#"), ("binom a ", ""), ("", " wideslash a"),
+                ("", " widebslash a"), ("evaluate ", ""), ("color red ", ""), ("langle ", " rangle"), ("abs ", ""), ("func f ", ""), ("uoper a ", ""), ("", " boper a b"),
+            ] {
+                for n in [300, 3000, 100_000] {
+                    let source = format!("{}x{}", open.repeat(n), close.repeat(n));
+                    if source.len() <= MAX_SOURCE_LEN {
+                        let parsed = parse(&source);
+                        assert!(!parsed.root.is_deeper_than(MAX_TREE_DEPTH), "{open:?} {close:?}");
+                        assert!(serde_json::to_string(&parsed.root).is_ok());
+                        let _ = crate::mathml::to_mathml(&parsed.root, Some(&source));
+                    }
+                }
+            }
+        };
+        let thread = std::thread::Builder::new().stack_size(1 << 20).spawn(work).expect("thread");
+        thread.join().expect("no panic");
         let deep = "sqrt ".repeat(50_000);
         assert!(!parse(&deep).errors.is_empty());
         let deep = "-".repeat(50_000);

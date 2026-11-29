@@ -77,7 +77,7 @@ else()
   set(AKSHARA_LIB "${AKSHARA_ROOT}/target/${AKSHARA_CARGO_PROFILE}/libakshara.so")
   find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
   add_custom_target(akshara_core ALL
-    COMMAND "${CARGO_EXECUTABLE}" build ${AKSHARA_CARGO_FLAGS} -p akshara-ffi
+    COMMAND "${CARGO_EXECUTABLE}" build --locked ${AKSHARA_CARGO_FLAGS} -p akshara-ffi
     WORKING_DIRECTORY "${AKSHARA_ROOT}"
     COMMENT "Building the Akshara Rust core (${AKSHARA_CARGO_PROFILE})"
     USES_TERMINAL VERBATIM)

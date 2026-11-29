@@ -197,6 +197,82 @@ impl Node {
         }
     }
 
+    /// The nodes directly inside this one.
+    fn children(&self) -> Vec<&Node> {
+        match self {
+            Node::Row { items } | Node::Lines { rows: items } => items.iter().collect(),
+            Node::Matrix { rows } => rows.iter().flatten().collect(),
+            Node::Frac { num: a, den: b } | Node::Root { index: a, body: b } | Node::Brace { body: a, label: b, .. } => vec![a, b],
+            Node::Script { base, sub, sup, lsub, lsup } => {
+                std::iter::once(base).chain([sub, sup, lsub, lsup].into_iter().flatten()).map(|n| &**n).collect()
+            }
+            Node::UnderOver { base, under, over } => {
+                std::iter::once(base).chain([under, over].into_iter().flatten()).map(|n| &**n).collect()
+            }
+            Node::Sqrt { body }
+            | Node::Fenced { body, .. }
+            | Node::Accent { body, .. }
+            | Node::Styled { body, .. }
+            | Node::Phantom { body } => vec![body],
+            Node::Ident { .. }
+            | Node::Number { .. }
+            | Node::Op { .. }
+            | Node::Text { .. }
+            | Node::Func { .. }
+            | Node::BigOp { .. }
+            | Node::Space { .. }
+            | Node::Placeholder => Vec::new(),
+        }
+    }
+
+    /// Takes out the nodes directly inside this one.
+    fn into_children(self) -> Vec<Node> {
+        match self {
+            Node::Row { items } | Node::Lines { rows: items } => items,
+            Node::Matrix { rows } => rows.into_iter().flatten().collect(),
+            Node::Frac { num: a, den: b } | Node::Root { index: a, body: b } | Node::Brace { body: a, label: b, .. } => vec![*a, *b],
+            Node::Script { base, sub, sup, lsub, lsup } => {
+                std::iter::once(base).chain([sub, sup, lsub, lsup].into_iter().flatten()).map(|n| *n).collect()
+            }
+            Node::UnderOver { base, under, over } => {
+                std::iter::once(base).chain([under, over].into_iter().flatten()).map(|n| *n).collect()
+            }
+            Node::Sqrt { body }
+            | Node::Fenced { body, .. }
+            | Node::Accent { body, .. }
+            | Node::Styled { body, .. }
+            | Node::Phantom { body } => vec![*body],
+            Node::Ident { .. }
+            | Node::Number { .. }
+            | Node::Op { .. }
+            | Node::Text { .. }
+            | Node::Func { .. }
+            | Node::BigOp { .. }
+            | Node::Space { .. }
+            | Node::Placeholder => Vec::new(),
+        }
+    }
+
+    /// Whether the tree has more than `max` levels. Does not recurse.
+    pub(crate) fn is_deeper_than(&self, max: usize) -> bool {
+        let mut todo = vec![(self, 1)];
+        while let Some((node, level)) = todo.pop() {
+            if level > max {
+                return true;
+            }
+            todo.extend(node.children().into_iter().map(|c| (c, level + 1)));
+        }
+        false
+    }
+
+    /// Drops a tree of any depth; the automatic drop recurses.
+    pub(crate) fn dismantle(self) {
+        let mut todo = vec![self];
+        while let Some(node) = todo.pop() {
+            todo.extend(node.into_children());
+        }
+    }
+
     /// An empty row.
     pub fn empty() -> Node {
         Node::Row { items: Vec::new() }

@@ -6,8 +6,8 @@ package installs for the current user only.
 ## Linux
 
 ```bash
-tar xzf akshara-0.3.4-linux-x64.tar.gz
-cd akshara-0.3.4-linux-x64
+tar xzf akshara-0.3.5-linux-x64.tar.gz
+cd akshara-0.3.5-linux-x64
 ./install.sh
 ```
 
@@ -22,17 +22,17 @@ desktop distributions).
 
 ## Windows
 
-Run `akshara-0.3.4-windows-x64-setup.exe`. It installs into
+Run `akshara-0.3.5-windows-x64-setup.exe`. It installs into
 `%LOCALAPPDATA%\Programs\Akshara` without a UAC prompt, creates Start menu
 and (optionally) desktop shortcuts, and can register Akshara for OpenDocument
 files for your account only. Uninstall it from *Settings → Apps*.
 
-Alternatively, unzip `akshara-0.3.4-windows-x64-portable.zip` anywhere and run
+Alternatively, unzip `akshara-0.3.5-windows-x64-portable.zip` anywhere and run
 `akshara.exe`.
 
 ## macOS
 
-Open `akshara-0.3.4-macos.dmg` and either double-click **Install for me**
+Open `akshara-0.3.5-macos.dmg` and either double-click **Install for me**
 (it copies the app to `~/Applications`), or drag **Akshara.app** to the
 `Applications` folder in your home directory. Builds signed ad hoc must be
 opened once with right-click → *Open*.
@@ -43,16 +43,21 @@ files elsewhere through the system file panel is planned.
 
 ## Android
 
-Copy the APK for your device (`akshara-0.3.4-android-arm64-v8a.apk` for
+Copy the APK for your device (`akshara-0.3.5-android-arm64-v8a.apk` for
 almost all current phones) and open it. Allow *Install unknown apps* for your file
 manager when asked; no root is needed. Documents are stored in the app's
 storage. The *Shared (Android/data)* folder in the file browser
 (`Android/data/org.akshara.office/files`) can be reached from a computer over
 USB to exchange files.
 
-The release app requests only one permission, the microphone, and only
-when you dictate with *System speech recognition*. It has no Internet
-permission.
+The release app asks for the microphone, and only when you dictate with
+*System speech recognition*. It also has the Internet permission (which
+Android does not ask about). It is used only if you turn on the update check
+or the AI chat.
+
+**Before you update, copy your documents to a computer.** The APKs are signed
+with a key that changes with every build, so the old version must be
+uninstalled first, and that deletes the documents stored in Akshara.
 
 ## iOS
 

@@ -235,19 +235,7 @@ class _FileDialogState extends State<FileDialog> {
   }
 
   Future<void> _newFolder() async {
-    final controller = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(t('New folder')),
-        content: TextField(controller: controller, autofocus: true, onSubmitted: (v) => Navigator.pop(c, v)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: Text(t('Cancel'))),
-          FilledButton(onPressed: () => Navigator.pop(c, controller.text), child: Text(t('Create'))),
-        ],
-      ),
-    );
-    controller.dispose();
+    final name = await askText(context, t('New folder'));
     if (name == null || name.trim().isEmpty || name.contains(RegExp(r'[\\/]'))) return;
     try {
       Directory('${_dir.path}${Platform.pathSeparator}${name.trim()}').createSync();
@@ -443,24 +431,49 @@ Future<void> showError(BuildContext context, String title, Object error) {
 }
 
 /// Asks for a line of text.
-Future<String?> askText(BuildContext context, String title, {String initial = '', String? label}) async {
-  final controller = TextEditingController(text: initial);
-  final result = await showDialog<String>(
+Future<String?> askText(BuildContext context, String title, {String initial = '', String? label}) {
+  return showDialog<String>(
     context: context,
-    builder: (c) => AlertDialog(
-      title: Text(title),
+    builder: (_) => _AskTextDialog(title: title, initial: initial, label: label),
+  );
+}
+
+/// Owns its controller, because the dialog is still shown (closing) after
+/// showDialog has returned.
+class _AskTextDialog extends StatefulWidget {
+  const _AskTextDialog({required this.title, required this.initial, this.label});
+
+  final String title;
+  final String initial;
+  final String? label;
+
+  @override
+  State<_AskTextDialog> createState() => _AskTextDialogState();
+}
+
+class _AskTextDialogState extends State<_AskTextDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
       content: TextField(
-        controller: controller,
+        controller: _controller,
         autofocus: true,
-        decoration: InputDecoration(labelText: label),
-        onSubmitted: (v) => Navigator.pop(c, v),
+        decoration: InputDecoration(labelText: widget.label),
+        onSubmitted: (v) => Navigator.pop(context, v),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(c), child: Text(t('Cancel'))),
-        FilledButton(onPressed: () => Navigator.pop(c, controller.text), child: Text(t('OK'))),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(t('Cancel'))),
+        FilledButton(onPressed: () => Navigator.pop(context, _controller.text), child: Text(t('OK'))),
       ],
-    ),
-  );
-  controller.dispose();
-  return result;
+    );
+  }
 }

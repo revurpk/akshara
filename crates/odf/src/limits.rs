@@ -25,6 +25,8 @@ pub struct Limits {
     pub max_xml_depth: usize,
     /// Largest accepted number of XML nodes (elements + text nodes) per stream.
     pub max_xml_nodes: usize,
+    /// Most memory (estimated, in bytes) the tree of one XML stream may use.
+    pub max_xml_memory: usize,
     /// Largest accepted number of attributes on one element.
     pub max_xml_attributes: usize,
     /// Largest number of spreadsheet cells materialised from one document.
@@ -35,15 +37,19 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
+        // Phones stop apps that use a lot of memory, and 32-bit processes
+        // run out of addresses.
+        let small = cfg!(any(target_os = "android", target_os = "ios", target_pointer_width = "32"));
         Limits {
-            max_archive_size: 256 << 20,
+            max_archive_size: if small { 96 << 20 } else { 256 << 20 },
             max_entries: 20_000,
-            max_entry_size: 128 << 20,
-            max_total_size: 512 << 20,
+            max_entry_size: if small { 64 << 20 } else { 128 << 20 },
+            max_total_size: if small { 192 << 20 } else { 512 << 20 },
             max_compression_ratio: 500,
             ratio_floor: 8 << 20,
             max_xml_depth: 256,
             max_xml_nodes: 4_000_000,
+            max_xml_memory: if small { 256 << 20 } else { 1 << 30 },
             max_xml_attributes: 1024,
             max_cells: 4_000_000,
             max_blocks: 2_000_000,
@@ -63,6 +69,7 @@ impl Limits {
             ratio_floor: 4 << 10,
             max_xml_depth: 16,
             max_xml_nodes: 512,
+            max_xml_memory: 256 << 10,
             max_xml_attributes: 16,
             max_cells: 256,
             max_blocks: 64,
