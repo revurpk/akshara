@@ -38,6 +38,24 @@ String textOf(int handle) {
   return [for (final r in (blocks.first as Map<String, dynamic>)['runs'] as List<dynamic>) (r as Map<String, dynamic>)['text']].join();
 }
 
+/// Signatures that are valid if they contain "signed VERSION".
+class FakeSignatures extends ReleaseSignatures {
+  const FakeSignatures({this.required = true});
+
+  @override
+  final bool required;
+
+  @override
+  AppVersion version(String signed) =>
+      AppVersion.parse(RegExp(r'signed (\S+)').firstMatch(signed)?[1]) ?? (throw CoreError('invalid', 'not signed'));
+
+  @override
+  Future<String> checkFile(String signed, String path) async =>
+      path.endsWith('good.exe') ? 'akshara-999.0.0-windows-x64-setup.exe' : throw CoreError('invalid', 'not part of it');
+}
+
+String signedNotes(String version) => '## New\\r\\n-----BEGIN AKSHARA RELEASE-----\\r\\nsigned $version\\r\\n-----END AKSHARA RELEASE-----\\r\\n';
+
 void main() {
   final skip = useBuiltCore() == null ? 'native library not built' : null;
   late Directory dir;
@@ -239,15 +257,17 @@ void main() {
 
     UpdateChecker checker(FutureOr<String> Function() fetch) {
       calls = 0;
-      return UpdateChecker(fetch: () async {
-        calls++;
-        return fetch();
-      })
-        ..load(Settings.load(), current: current);
+      return UpdateChecker(
+        signatures: const FakeSignatures(required: false),
+        fetch: () async {
+          calls++;
+          return fetch();
+        },
+      )..load(Settings.load(), current: current);
     }
 
     test('only plain versions of published releases are accepted', () {
-      expect('${parseRelease(answer('v1.20.3'))}', '1.20.3');
+      expect('${parseRelease(answer('v1.20.3')).version}', '1.20.3');
       for (final bad in [
         answer('v1.2'), answer('v1.2.3-beta'), answer('v1.2.3/../../evil'), answer('v1.2.3\\n'), answer('1.2.999999'),
         answer('v9.9.9', ', "prerelease": true'), answer('v9.9.9', ', "draft": true'), '[]', '{}', 'null', '{"tag_name": 5}', 'not json',
@@ -255,7 +275,7 @@ void main() {
         expect(() => parseRelease(bad), throwsFormatException, reason: bad);
       }
       // The answer cannot choose the page.
-      expect('${parseRelease(answer('v1.2.3')).page}', 'https://github.com/revurpk/akshara/releases/tag/v1.2.3');
+      expect('${parseRelease(answer('v1.2.3')).version.page}', 'https://github.com/revurpk/akshara/releases/tag/v1.2.3');
       expect(latestReleaseApi.scheme, 'https');
     });
 
@@ -327,6 +347,67 @@ void main() {
       expect(updates.recommended, isNull);
     });
 
+    test('only releases signed for their own version are recommended', () async {
+      UpdateChecker signed(String reply) => UpdateChecker(signatures: const FakeSignatures(), fetch: () async => reply)..load(Settings.load(), current: current);
+      String release(String tag, String notes) => answer(tag, ', "body": "$notes"');
+
+      // A build without keys kept a plain number; it does not count.
+      Settings.load().setValue('update_latest', '9.9.9');
+      for (final reply in [
+        answer('v9.9.9'),
+        release('v9.9.9', 'signed 9.9.9'), // outside the signed part
+        release('v9.9.9', signedNotes('0.3.5')), // an older release's signature
+        release('v9.9.9', signedNotes('nothing')),
+      ]) {
+        final updates = signed(reply);
+        expect(updates.available, isNull, reason: 'before: $reply');
+        await updates.check();
+        expect(updates.error, contains('not signed'), reason: reply);
+        expect(updates.available, isNull, reason: reply);
+        expect(updates.signed, isNull);
+      }
+
+      final updates = signed(release('v0.4.0', signedNotes('0.4.0')));
+      await updates.check();
+      expect(updates.error, isNull);
+      expect('${updates.recommended}', '0.4.0');
+      expect(updates.signed, isNot(contains('## New')), reason: 'only the signed part is kept');
+
+      // After a restart it is checked again, not just believed.
+      expect('${signed('').recommended}', '0.4.0');
+      Settings.load().setValue('update_signed', 'changed');
+      expect(signed('').available, isNull);
+    });
+
+    test('a later unsigned release does not replace a signed one', () async {
+      var reply = answer('v0.4.0', ', "body": "${signedNotes('0.4.0')}"');
+      final updates = UpdateChecker(signatures: const FakeSignatures(), fetch: () async => reply)..load(Settings.load(), current: current);
+      await updates.check();
+      reply = answer('v6.6.6');
+      await updates.check();
+      expect(updates.error, contains('not signed'));
+      expect('${updates.available}', '0.4.0');
+    });
+
+    test('the signed part is found in release notes', () {
+      final notes = signedNotes('1.2.3').replaceAll(r'\r\n', '\r\n');
+      expect(signedPart('before\n$notes after'), allOf(startsWith('-----BEGIN'), endsWith('\n-----END AKSHARA RELEASE-----'), isNot(contains('\r'))));
+      // Exactly what crates/release/tests/signatures.rs checks with real keys.
+      final good = File('../crates/release/tests/data/good.txt').readAsStringSync();
+      final expected = good.substring(good.indexOf('-----BEGIN'), good.lastIndexOf('-----') + 5);
+      expect(signedPart(good.replaceAll('\n', '\r\n')), expected);
+      expect(signedPart('no signature'), isNull);
+      expect(signedPart(notes.replaceFirst('signed', 'x' * 40000)), isNull, reason: 'too long for the settings');
+    });
+
+    test('the core refuses the signatures of the test keys', () {
+      const real = ReleaseSignatures();
+      expect(real.required, isA<bool>());
+      final notes = File('../crates/release/tests/data/good.txt').readAsStringSync();
+      expect(signedPart(notes), isNotNull);
+      expect(() => real.version(signedPart(notes)!), throwsA(isA<CoreError>()));
+    }, skip: skip);
+
     test('Android users are told to copy their documents first', () {
       expect(updateWarning(android: true), contains('deletes the documents'));
       expect(updateWarning(android: false), isNull);
@@ -334,10 +415,13 @@ void main() {
 
     testWidgets('asks once, then recommends the update', (tester) async {
       calls = 0;
-      UpdateChecker.instance = UpdateChecker(fetch: () async {
-        calls++;
-        return answer('v999.0.0');
-      });
+      UpdateChecker.instance = UpdateChecker(
+        signatures: const FakeSignatures(),
+        fetch: () async {
+          calls++;
+          return answer('v999.0.0', ', "body": "${signedNotes('999.0.0')}"');
+        },
+      );
       await tester.pumpWidget(const AksharaApp());
       await tester.pumpAndSettle();
       expect(find.text('Check for new versions automatically?'), findsOneWidget);
@@ -358,6 +442,7 @@ void main() {
       await tester.tap(find.text('Check now'));
       await tester.pumpAndSettle();
       expect(calls, 2);
+      expect(find.text('Check a downloaded file…'), findsOneWidget);
     }, skip: skip != null);
   });
 }

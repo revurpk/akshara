@@ -1,7 +1,7 @@
 # Akshara Office: project notes
 
 - Rust workspace (crates/odf, writer, calc, draw, math, indic, voice, ai,
-  ffi; tools/icongen, tools/fatlib) and a Flutter app in app/. crates/draw
+  release, ffi; tools/icongen, tools/fatlib) and a Flutter app in app/. crates/draw
   holds Impress/Draw shapes, pictures, the Mermaid engine and ODP/ODG I/O;
   crates/voice is offline Whisper speech-to-text (whisper.cpp ggml model
   files, cpal microphone capture); crates/ai is the Ollama client.
@@ -26,8 +26,13 @@
   plugins/packages that do. Only two exceptions, both opt-in: the AI chat
   talks to Ollama over HTTP on loopback only (office-ai refuses any other
   host), and the update check (app/lib/core/update_check.dart) reads the
-  latest version number from one fixed GitHub address over HTTPS, sends
-  nothing about the user, and never downloads or installs anything.
+  latest release from one fixed GitHub address over HTTPS, sends nothing
+  about the user, and never downloads or installs anything. Release signing
+  is optional: only once crates/release/release-keys.pub contains a key are
+  releases trusted only if one of its keys signed them.
+- Never create, ask for, or handle the secret release keys or their
+  passwords; the maintainer runs scripts/create-release-key.sh,
+  scripts/create-android-key.sh and scripts/sign-release.sh (docs/building.md).
 - SVG must only reach usvg/resvg through crates/draw/src/svg.rs, which
   bounds depth and size first: a stack overflow or running out of memory
   cannot be caught. Never hold the document registry lock (crates/ffi)

@@ -464,6 +464,12 @@ update** opens its page, where you can read what is new and download it;
 Akshara never downloads or installs anything by itself. *Later* hides the bar
 until the next start, and *Skip this version* until there is a newer one.
 
+If **About** offers **Check a downloaded file…**, this version of Akshara
+only recommends versions that its makers have signed. Before you install a
+download on a computer, use it: it says whether the file is exactly the one they signed. If it is
+not, delete it. If Akshara says that the latest release is not signed, do not
+install it.
+
 To check at any time, or to change your choice, open **About** (the ⓘ button).
 
 **On Android, copy your documents to a computer before you update.** The old

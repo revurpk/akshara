@@ -1495,6 +1495,10 @@ fn pdf_from_pngs(a: &Args, limits: &Limits) -> R<Value> {
     Ok(json!(pages.len()))
 }
 
+fn verify_release(a: &Args) -> R<office_release::Release> {
+    office_release::verify(a.str("notes")?).map_err(|e| bad(e.to_string()))
+}
+
 /// Executes one request.
 fn run(req: &Value) -> R<Value> {
     let obj = req.as_object().ok_or_else(|| bad("request must be a JSON object"))?;
@@ -1513,6 +1517,19 @@ fn run(req: &Value) -> R<Value> {
         }
         "save" => save(&a),
         "snapshot" => snapshot(&a),
+        "release.signed" => Ok(json!(office_release::has_keys())),
+        "release.verify" => {
+            let release = verify_release(&a)?;
+            Ok(json!({ "version": release.version(), "files": release.files().collect::<Vec<_>>() }))
+        }
+        "release.check_file" => {
+            let release = verify_release(&a)?;
+            let name = release.check_file(Path::new(a.str("path")?)).map_err(|e| match e {
+                office_release::Error::Io(e) => OdfError::Io(std::io::Error::other(e)),
+                e => bad(e.to_string()),
+            })?;
+            Ok(json!(name))
+        }
         "image.data" => image_data(&a),
         "pdf_from_pngs" => {
             let limits = registry().limits.clone();

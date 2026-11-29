@@ -2,6 +2,14 @@
 // Machine-assisted translation: please send corrections from native speakers.
 
 const Map<String, String> bnStrings = {
+  "The latest release is not signed by the makers of Akshara. Do not install it.": "সর্বশেষ সংস্করণে অক্ষরের নির্মাতাদের স্বাক্ষর নেই। এটি ইনস্টল করবেন না।",
+  "Choose the downloaded file": "ডাউনলোড করা ফাইল বেছে নিন",
+  "This file is genuine": "এই ফাইলটি আসল",
+  "{name} is exactly the file that the makers of Akshara signed.": "{name} ঠিক সেই ফাইল যাতে অক্ষরের নির্মাতারা স্বাক্ষর করেছেন।",
+  "Do not open this file": "এই ফাইলটি খুলবেন না",
+  "It is not part of Akshara {version}, or it was changed or damaged. Delete it and download it again.": "এটি অক্ষর {version}-এর অংশ নয়, অথবা বদলানো বা নষ্ট হয়েছে। এটি মুছে আবার ডাউনলোড করুন।",
+  "Before you install it, check the downloaded file: About → Check a downloaded file…": "ইনস্টল করার আগে ডাউনলোড করা ফাইল যাচাই করুন: পরিচিতি → ডাউনলোড করা ফাইল যাচাই করুন…",
+  "Check a downloaded file…": "ডাউনলোড করা ফাইল যাচাই করুন…",
   "GitHub did not answer in time.": "GitHub সময়মতো উত্তর দেয়নি।",
   "GitHub gave an unexpected answer.": "GitHub অপ্রত্যাশিত উত্তর দিয়েছে।",
   "GitHub could not be reached. Is this device connected to the internet?": "GitHub-এ পৌঁছানো যায়নি। এই ডিভাইস কি ইন্টারনেটের সঙ্গে যুক্ত?",

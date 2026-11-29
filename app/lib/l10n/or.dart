@@ -2,6 +2,14 @@
 // Machine-assisted translation: please send corrections from native speakers.
 
 const Map<String, String> orStrings = {
+  "The latest release is not signed by the makers of Akshara. Do not install it.": "ସର୍ବଶେଷ ସଂସ୍କରଣରେ ଅକ୍ଷର ନିର୍ମାତାଙ୍କ ଦସ୍ତଖତ ନାହିଁ। ଏହାକୁ ଇନଷ୍ଟଲ କରନ୍ତୁ ନାହିଁ।",
+  "Choose the downloaded file": "ଡାଉନଲୋଡ ହୋଇଥିବା ଫାଇଲ ବାଛନ୍ତୁ",
+  "This file is genuine": "ଏହି ଫାଇଲ ଅସଲି",
+  "{name} is exactly the file that the makers of Akshara signed.": "{name} ଅକ୍ଷର ନିର୍ମାତା ଦସ୍ତଖତ କରିଥିବା ସେହି ଫାଇଲ।",
+  "Do not open this file": "ଏହି ଫାଇଲ ଖୋଲନ୍ତୁ ନାହିଁ",
+  "It is not part of Akshara {version}, or it was changed or damaged. Delete it and download it again.": "ଏହା ଅକ୍ଷର {version} ର ଅଂଶ ନୁହେଁ, କିମ୍ବା ବଦଳାଯାଇଛି କିମ୍ବା ନଷ୍ଟ ହୋଇଛି। ଏହାକୁ ବିଲୋପ କରି ପୁଣି ଡାଉନଲୋଡ କରନ୍ତୁ।",
+  "Before you install it, check the downloaded file: About → Check a downloaded file…": "ଇନଷ୍ଟଲ କରିବା ପୂର୍ବରୁ ଡାଉନଲୋଡ ହୋଇଥିବା ଫାଇଲ ଯାଞ୍ଚ କରନ୍ତୁ: ବିଷୟରେ → ଡାଉନଲୋଡ ହୋଇଥିବା ଫାଇଲ ଯାଞ୍ଚ କରନ୍ତୁ…",
+  "Check a downloaded file…": "ଡାଉନଲୋଡ ହୋଇଥିବା ଫାଇଲ ଯାଞ୍ଚ କରନ୍ତୁ…",
   "GitHub did not answer in time.": "GitHub ସମୟରେ ଉତ୍ତର ଦେଲା ନାହିଁ।",
   "GitHub gave an unexpected answer.": "GitHub ଅପ୍ରତ୍ୟାଶିତ ଉତ୍ତର ଦେଲା।",
   "GitHub could not be reached. Is this device connected to the internet?": "GitHub ସହ ସଂଯୋଗ ହୋଇପାରିଲା ନାହିଁ। ଏହି ଡିଭାଇସ ଇଣ୍ଟରନେଟ ସହ ସଂଯୁକ୍ତ କି?",

@@ -43,7 +43,7 @@ pub use limits::Limits;
 pub use meta::Metadata;
 pub use package::{Package, MANIFEST_PATH};
 pub use util::Rgb;
-pub use xml::{Element, Node, XmlWriter};
+pub use xml::{Element, Name, Node, XmlWriter};
 
 /// Reads a whole file, refusing files larger than [`Limits::max_archive_size`]
 /// before allocating memory for them, and anything that is not a regular file

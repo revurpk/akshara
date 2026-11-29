@@ -512,7 +512,7 @@ pub fn starmath_annotation(math: &Element) -> Option<String> {
             a.children
                 .iter()
                 .filter_map(|n| match n {
-                    XmlNode::Text(t) => Some(t.as_str()),
+                    XmlNode::Text(t) => Some(&**t),
                     XmlNode::Element(_) => None,
                 })
                 .collect::<String>()

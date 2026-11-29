@@ -4,9 +4,14 @@
 // for it, or once a day if the user turned that on (the app asks once and
 // does nothing until then). It reads the number of the latest release from
 // one fixed address at GitHub over HTTPS and sends nothing about the user,
-// the computer, the documents or the installed version. Only a plain version
-// number is taken from the answer; the page to download from is fixed, and
-// nothing is ever downloaded or installed by Akshara.
+// the computer, the documents or the installed version. The page to download
+// from is fixed, and nothing is ever downloaded or installed by Akshara.
+//
+// In builds with a public key, GitHub is not trusted: the release must be signed with a key of the makers
+// of Akshara, which is never on GitHub (see crates/release). The version is
+// taken from the signed part of the release notes, and that part is kept to
+// check downloaded files. Signing is optional, though: builds without a public
+// key use the plain version number instead, and so trust GitHub.
 
 import 'dart:async';
 import 'dart:convert';
@@ -17,6 +22,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
+import 'file_dialog.dart';
+import 'look.dart';
 import 'native.dart';
 import 'paths.dart';
 
@@ -52,15 +59,45 @@ class AppVersion implements Comparable<AppVersion> {
   String toString() => '$major.$minor.$patch';
 }
 
-/// The version in GitHub's description of a release; throws a
-/// [FormatException] if there is none.
-AppVersion parseRelease(String answer) {
+/// The version and notes in GitHub's description of a release; throws a
+/// [FormatException] if it is not a published release with a plain version.
+({AppVersion version, String notes}) parseRelease(String answer) {
   final data = jsonDecode(answer);
   if (data is Map<String, dynamic> && data['draft'] != true && data['prerelease'] != true) {
     final version = AppVersion.parse(data['tag_name']);
-    if (version != null) return version;
+    final notes = data['body'];
+    if (version != null) return (version: version, notes: notes is String ? notes : '');
   }
   throw const FormatException('unexpected answer');
+}
+
+/// The part of release notes that [ReleaseSignatures.version] checks, or
+/// null. Only this is kept, because the settings file has to stay small.
+String? signedPart(String notes) {
+  // GitHub may use either kind of line end.
+  final part = RegExp(r'^-----BEGIN AKSHARA RELEASE-----$.*?^-----END AKSHARA RELEASE-----$', multiLine: true, dotAll: true)
+      .stringMatch(notes.replaceAll('\r\n', '\n'));
+  return part == null || part.length > 1 << 15 ? null : part;
+}
+
+/// Checks signatures with the keys built into the core.
+class ReleaseSignatures {
+  const ReleaseSignatures();
+
+  /// Whether this build has keys, and so requires signatures.
+  bool get required => core({'op': 'release.signed'}) == true;
+
+  /// The version that [signed] describes; throws a [CoreError] unless its
+  /// signature is valid.
+  AppVersion version(String signed) {
+    final r = core({'op': 'release.verify', 'notes': signed}) as Map<String, dynamic>;
+    return AppVersion.parse(r['version'])!;
+  }
+
+  /// The name of the release's file with the content of the file at [path];
+  /// throws a [CoreError] if there is none.
+  Future<String> checkFile(String signed, String path) async =>
+      await coreAsync({'op': 'release.check_file', 'notes': signed, 'path': path}) as String;
 }
 
 Future<String> _fetchLatest() async {
@@ -87,16 +124,30 @@ Future<String> _fetchLatest() async {
   }
 }
 
+class _NotSigned implements Exception {
+  const _NotSigned();
+}
+
+String _notSigned() => t('The latest release is not signed by the makers of Akshara. Do not install it.');
+
 class UpdateChecker extends ChangeNotifier {
-  UpdateChecker({this.fetch = _fetchLatest});
+  UpdateChecker({this.fetch = _fetchLatest, this.signatures = const ReleaseSignatures()});
 
   static UpdateChecker instance = UpdateChecker();
 
   /// Reads the description of the latest release.
   final Future<String> Function() fetch;
 
+  final ReleaseSignatures signatures;
+
   Settings? _store;
   AppVersion? _current;
+  AppVersion? _latest;
+
+  /// The signed part of the latest release's notes, if it was checked.
+  String? get signed => _signed;
+  String? _signed;
+
   DateTime? _tried;
   bool _dismissed = false;
 
@@ -111,6 +162,22 @@ class UpdateChecker extends ChangeNotifier {
   void load(Settings store, {AppVersion? current}) {
     _store = store;
     _current = current ?? _installed();
+    _latest = null;
+    _signed = null;
+    try {
+      if (signatures.required) {
+        // Never the plain number, which a build without keys may have kept.
+        final kept = store.value('update_signed');
+        if (kept is String) {
+          _latest = signatures.version(kept);
+          _signed = kept;
+        }
+      } else {
+        _latest = AppVersion.parse(store.value('update_latest'));
+      }
+    } catch (_) {
+      // Not signed, or the core cannot be loaded: nothing to recommend.
+    }
     notifyListeners();
   }
 
@@ -138,7 +205,7 @@ class UpdateChecker extends ChangeNotifier {
 
   /// The latest version if it is newer than this one.
   AppVersion? get available {
-    final latest = AppVersion.parse(_store?.value('update_latest'));
+    final latest = _latest;
     final current = _current;
     return latest != null && current != null && latest.compareTo(current) > 0 ? latest : null;
   }
@@ -181,12 +248,24 @@ class UpdateChecker extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      final latest = parseRelease(await fetch());
+      final release = parseRelease(await fetch());
+      if (signatures.required) {
+        final part = signedPart(release.notes);
+        // The tag is not signed; another version's signature does not count.
+        if (part == null || signatures.version(part).compareTo(release.version) != 0) throw const _NotSigned();
+        _signed = part;
+      }
+      _latest = release.version;
       _store
-        ?..setValue('update_latest', '$latest')
+        ?..setValue('update_latest', '$_latest')
+        ..setValue('update_signed', _signed)
         ..setValue('update_checked', DateTime.now().millisecondsSinceEpoch);
       checked = true;
       _dismissed = false;
+    } on _NotSigned {
+      error = _notSigned();
+    } on CoreError {
+      error = _notSigned();
     } on TimeoutException {
       error = t('GitHub did not answer in time.');
     } on FormatException {
@@ -204,8 +283,59 @@ class UpdateChecker extends ChangeNotifier {
   }
 }
 
+/// Whether downloaded files can be checked: phones install them without
+/// Akshara being able to read them.
+bool get _canCheckFiles => UpdateChecker.instance.signed != null && !Platform.isAndroid && !Platform.isIOS;
+
+/// Lets the user choose a downloaded file and says whether it is genuine.
+Future<void> checkDownloadedFile(BuildContext context) async {
+  final updates = UpdateChecker.instance;
+  final signed = updates.signed;
+  final version = updates.available;
+  if (signed == null || version == null) return;
+  final downloads = Directory('${homeDirectory()}${Platform.pathSeparator}Downloads');
+  final path = await showDialog<String>(
+    context: context,
+    builder: (_) => FileDialog(
+      title: t('Choose the downloaded file'),
+      startDir: downloads.existsSync() ? downloads.path : documentsDirectory(),
+      extensions: const {'exe', 'zip', 'gz', 'dmg', 'apk', 'ipa'},
+    ),
+  );
+  if (path == null || !context.mounted) return;
+  String title, message;
+  var genuine = false;
+  try {
+    final name = await updates.signatures.checkFile(signed, path);
+    genuine = true;
+    title = t('This file is genuine');
+    message = t('{name} is exactly the file that the makers of Akshara signed.', {'name': name});
+  } on CoreError catch (e) {
+    title = e.kind == 'io' ? t('Cannot open {name}', {'name': baseName(path)}) : t('Do not open this file');
+    message = e.kind == 'io'
+        ? e.message
+        : t('It is not part of Akshara {version}, or it was changed or damaged. Delete it and download it again.', {'version': version});
+  }
+  if (!context.mounted) return;
+  await showChoice<void>(
+    context,
+    icon: Icon(genuine ? Icons.verified_user_outlined : Icons.gpp_bad_outlined),
+    title: title,
+    message: message,
+    choices: [DialogChoice(t('OK'), null, primary: true)],
+  );
+}
+
 /// Opens the page of [version] in the browser, or shows its address.
 Future<void> openReleasePage(BuildContext context, AppVersion version) async {
+  if (_canCheckFiles) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(t('Before you install it, check the downloaded file: About → Check a downloaded file…')),
+        duration: const Duration(seconds: 15),
+      ),
+    );
+  }
   final url = '${version.page}';
   final command = Platform.isWindows ? 'explorer.exe' : (Platform.isMacOS ? 'open' : (Platform.isLinux ? 'xdg-open' : null));
   if (command != null) {
@@ -370,6 +500,8 @@ class UpdateSettings extends StatelessWidget {
                   child: Text(updates.checking ? t('Checking…') : t('Check now')),
                 ),
                 if (version != null) FilledButton(onPressed: () => openReleasePage(context, version), child: Text(t('Get the update'))),
+                if (version != null && _canCheckFiles)
+                  OutlinedButton(onPressed: () => checkDownloadedFile(context), child: Text(t('Check a downloaded file…'))),
               ],
             ),
           ],

@@ -28,11 +28,22 @@ android {
         versionName = flutter.versionName
     }
 
+    // The permanent key (scripts/create-android-key.sh), which only the
+    // release workflow has. Other builds use this computer's debug key.
+    val releaseKeystore: String? = System.getenv("AKSHARA_ANDROID_KEYSTORE_FILE")
+    if (!releaseKeystore.isNullOrEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = file(releaseKeystore)
+            storeType = "pkcs12"
+            storePassword = System.getenv("AKSHARA_ANDROID_PASSWORD")
+            keyAlias = "akshara"
+            keyPassword = System.getenv("AKSHARA_ANDROID_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 }

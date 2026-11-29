@@ -2,6 +2,14 @@
 // Machine-assisted translation: please send corrections from native speakers.
 
 const Map<String, String> mlStrings = {
+  "The latest release is not signed by the makers of Akshara. Do not install it.": "ഏറ്റവും പുതിയ പതിപ്പിൽ അക്ഷര നിർമ്മാതാക്കളുടെ ഒപ്പില്ല. ഇത് ഇൻസ്റ്റാൾ ചെയ്യരുത്.",
+  "Choose the downloaded file": "ഡൗൺലോഡ് ചെയ്ത ഫയൽ തിരഞ്ഞെടുക്കുക",
+  "This file is genuine": "ഈ ഫയൽ യഥാർത്ഥമാണ്",
+  "{name} is exactly the file that the makers of Akshara signed.": "{name} അക്ഷര നിർമ്മാതാക്കൾ ഒപ്പിട്ട അതേ ഫയലാണ്.",
+  "Do not open this file": "ഈ ഫയൽ തുറക്കരുത്",
+  "It is not part of Akshara {version}, or it was changed or damaged. Delete it and download it again.": "ഇത് അക്ഷര {version}-ന്റെ ഭാഗമല്ല, അല്ലെങ്കിൽ മാറ്റപ്പെട്ടതോ കേടായതോ ആണ്. ഇത് ഇല്ലാതാക്കി വീണ്ടും ഡൗൺലോഡ് ചെയ്യുക.",
+  "Before you install it, check the downloaded file: About → Check a downloaded file…": "ഇൻസ്റ്റാൾ ചെയ്യുന്നതിനു മുമ്പ് ഡൗൺലോഡ് ചെയ്ത ഫയൽ പരിശോധിക്കുക: വിവരം → ഡൗൺലോഡ് ചെയ്ത ഫയൽ പരിശോധിക്കുക…",
+  "Check a downloaded file…": "ഡൗൺലോഡ് ചെയ്ത ഫയൽ പരിശോധിക്കുക…",
   "GitHub did not answer in time.": "GitHub സമയത്തിനു മറുപടി നൽകിയില്ല.",
   "GitHub gave an unexpected answer.": "GitHub അപ്രതീക്ഷിതമായ മറുപടി നൽകി.",
   "GitHub could not be reached. Is this device connected to the internet?": "GitHub-ൽ എത്താനായില്ല. ഈ ഉപകരണം ഇന്റർനെറ്റുമായി ബന്ധിപ്പിച്ചിട്ടുണ്ടോ?",

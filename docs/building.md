@@ -241,11 +241,55 @@ Things the workflow cannot do without your keys:
   unsigned IPA (proof that it builds, and a starting point for re-signing);
   signed builds need an Apple Developer certificate and provisioning profile
   stored as repository secrets.
-- **Android** release APKs are currently signed with the build machine's
-  debug key, which differs on every CI run, so a newer APK will not install
-  over an older one (uninstall first). A release keystore stored as a secret
-  fixes this.
+- **Android** release APKs are signed with the build machine's debug key,
+  which differs on every CI run, until you add a permanent key (below). A
+  newer APK then installs over an older one that has the same key.
 - **macOS** builds are signed ad hoc, not with a Developer ID, and are not
   notarized, so users open them once with right-click → *Open*.
 - The **Linux** package is built on the newest Ubuntu runner and needs a
   glibc at least as new as that image's.
+
+## Signing releases
+
+Signing is optional. Until a public key is in
+`crates/release/release-keys.pub`, releases need no signature, the workflow
+shows a warning, and Akshara recommends new releases by their version number.
+
+Once it contains a key, Akshara only recommends releases signed with a key
+that is **not** on GitHub, so that taking over the GitHub account is not
+enough to spread a harmful version. **From then on every release must be
+signed**, or versions with the key will tell users not to install it.
+
+Once, in a terminal of your own (the scripts ask for passwords):
+
+1. `cargo install rsign2 --locked`, and install a current
+   [GitHub CLI](https://github.com/cli/cli/releases) (`gh attestation verify
+   --help` must list `--source-digest`).
+2. `scripts/create-release-key.sh release`, then
+   `scripts/create-release-key.sh backup`. Keep copies of both secret keys
+   somewhere safe, the backup key not on this computer.
+3. Commit `crates/release/release-keys.pub`.
+4. Optional, for Android updates without uninstalling:
+   `scripts/create-android-key.sh`, then the two commands it prints.
+   Users have to uninstall an older version one last time.
+
+For every release after that:
+
+1. Tag the commit and push the tag. The workflow builds the packages,
+   records which commit they come from, and makes a draft release. Edit its
+   notes now.
+2. `scripts/sign-release.sh 0.3.7` checks the packages, shows what it will
+   sign, asks for the password, and adds the signed part to the notes.
+3. Publish the draft. If you edit the notes later, leave the signed part
+   alone; otherwise Akshara no longer recommends the release.
+
+If the release key is lost or may be known to somebody else, remove its line
+from `release-keys.pub`, create a new one, and sign the next release with the
+backup key (`AKSHARA_KEY_NAME=backup scripts/sign-release.sh …`), which
+installed versions already trust. They keep trusting the old key until they
+are updated. If both keys are lost, users have to be told to update by hand.
+Any package on disk can be checked with release notes saved as a file:
+
+```bash
+cargo run --locked -p office-release --example check -- notes.md akshara-0.3.7-linux-x64.tar.gz
+```

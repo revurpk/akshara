@@ -25,7 +25,9 @@
 use crate::error::{OdfError, Result};
 use crate::limits::Limits;
 use crate::ns;
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
+use std::collections::HashSet;
+use std::sync::Arc;
 
 /// A child of an [`Element`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,28 +35,89 @@ pub enum Node {
     /// A nested element.
     Element(Element),
     /// Character data (entities already decoded).
-    Text(String),
+    Text(Box<str>),
+}
+
+/// The name of an element or attribute. Equal names in a parsed document
+/// share their text: there are few different names, each used very often.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Name(Arc<str>);
+
+impl Name {
+    /// The name as text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for Name {
+    fn default() -> Self {
+        Name("".into())
+    }
+}
+
+impl<T: Into<Arc<str>>> From<T> for Name {
+    fn from(name: T) -> Self {
+        Name(name.into())
+    }
+}
+
+impl std::ops::Deref for Name {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Borrow<str> for Name {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<str> for Name {
+    fn eq(&self, other: &str) -> bool {
+        &*self.0 == other
+    }
+}
+
+impl PartialEq<&str> for Name {
+    fn eq(&self, other: &&str) -> bool {
+        &*self.0 == *other
+    }
+}
+
+impl std::fmt::Debug for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.0, f)
+    }
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
 /// An XML element with namespace-normalised names.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Element {
     /// Normalised qualified name, e.g. `text:p`.
-    pub name: String,
+    pub name: Name,
     /// Attributes in document order, names normalised like element names.
-    pub attrs: Vec<(String, String)>,
+    pub attrs: Vec<(Name, Box<str>)>,
     /// Child nodes in document order.
     pub children: Vec<Node>,
 }
 
 impl Element {
     /// Creates an empty element.
-    pub fn new(name: impl Into<String>) -> Self {
+    pub fn new(name: impl Into<Name>) -> Self {
         Element { name: name.into(), attrs: Vec::new(), children: Vec::new() }
     }
 
     /// Builder-style attribute setter.
-    pub fn with_attr(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+    pub fn with_attr(mut self, name: impl Into<Name>, value: impl Into<Box<str>>) -> Self {
         self.attrs.push((name.into(), value.into()));
         self
     }
@@ -66,14 +129,14 @@ impl Element {
     }
 
     /// Builder-style text appender.
-    pub fn with_text(mut self, text: impl Into<String>) -> Self {
+    pub fn with_text(mut self, text: impl Into<Box<str>>) -> Self {
         self.children.push(Node::Text(text.into()));
         self
     }
 
     /// Returns the value of the attribute `name`, if present.
     pub fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| &**v)
     }
 
     /// Iterates over the child elements (text nodes are skipped).
@@ -87,6 +150,26 @@ impl Element {
     /// Returns the first child element called `name`.
     pub fn child(&self, name: &str) -> Option<&Element> {
         self.elements().find(|e| e.name == name)
+    }
+
+    /// Like [`child`](Self::child), to change it.
+    pub fn child_mut(&mut self, name: &str) -> Option<&mut Element> {
+        self.children.iter_mut().find_map(|n| match n {
+            Node::Element(e) if e.name == *name => Some(e),
+            _ => None,
+        })
+    }
+
+    /// Takes out the child elements one by one and frees each after
+    /// `visit`, so that converting a large document does not need memory
+    /// for all of both forms. Stops at the first error.
+    pub fn drain_elements(&mut self, mut visit: impl FnMut(&mut Element) -> Result<()>) -> Result<()> {
+        for child in std::mem::take(&mut self.children) {
+            if let Node::Element(mut e) = child {
+                visit(&mut e)?;
+            }
+        }
+        Ok(())
     }
 
     /// Iterates over the child elements called `name`.
@@ -178,7 +261,7 @@ pub fn parse_bytes(bytes: &[u8], limits: &Limits) -> Result<Element> {
 /// Parses an XML document into an element tree. See the module docs for the
 /// accepted subset.
 pub fn parse(src: &str, limits: &Limits) -> Result<Element> {
-    Parser { src, bytes: src.as_bytes(), pos: 0, limits, nodes: 0, memory: 0, bindings: Vec::new() }.run()
+    Parser { src, bytes: src.as_bytes(), pos: 0, limits, nodes: 0, memory: 0, names: HashSet::new(), bindings: Vec::new() }.run()
 }
 
 struct Frame<'a> {
@@ -195,6 +278,8 @@ struct Parser<'a> {
     nodes: usize,
     /// Estimated size of the tree so far.
     memory: usize,
+    /// The different names so far.
+    names: HashSet<Name>,
     /// In-scope namespace bindings, innermost last: `(prefix, uri)`.
     bindings: Vec<(&'a str, String)>,
 }
@@ -296,7 +381,7 @@ impl<'a> Parser<'a> {
                     return self.err("unterminated end tag");
                 };
                 let raw_name = self.src[self.pos + 2..end].trim_end_matches([' ', '\t', '\n', '\r']);
-                let Some(frame) = stack.pop() else {
+                let Some(mut frame) = stack.pop() else {
                     return self.err("unexpected end tag");
                 };
                 if frame.raw_name != raw_name {
@@ -306,6 +391,8 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 self.bindings.truncate(frame.ns_mark);
+                // Lists grow ahead of their use; this one is complete.
+                frame.elem.children.shrink_to_fit();
                 self.pos = end + 1;
                 match stack.last_mut() {
                     Some(parent) => parent.elem.children.push(Node::Element(frame.elem)),
@@ -350,7 +437,10 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         if let Some(Node::Text(last)) = elem.children.last_mut() {
-            last.push_str(text);
+            let mut joined = String::with_capacity(last.len() + text.len());
+            joined.push_str(last);
+            joined.push_str(text);
+            *last = joined.into_boxed_str();
             return Ok(());
         }
         if text.bytes().all(is_ws) && !is_mixed_content(&elem.name) {
@@ -363,7 +453,7 @@ impl<'a> Parser<'a> {
                 limits.max_xml_nodes
             )));
         }
-        elem.children.push(Node::Text(text.to_owned()));
+        elem.children.push(Node::Text(text.into()));
         Ok(())
     }
 
@@ -475,10 +565,11 @@ impl<'a> Parser<'a> {
                     self.limits.max_xml_attributes
                 )));
             }
-            self.count_memory(2 * size_of::<(String, String)>(), key.len() + value.len())?;
+            self.count_memory(size_of::<(Name, Box<str>)>(), value.len())?;
             raw_attrs.push((key, value));
         }
-        self.count_memory(2 * size_of::<Node>(), raw_name.len())?;
+        // Twice, because lists that are still open grow ahead of their use.
+        self.count_memory(2 * size_of::<Node>(), 0)?;
 
         // Namespace declarations first: they apply to the element itself too.
         let mut attrs = Vec::with_capacity(raw_attrs.len());
@@ -495,15 +586,27 @@ impl<'a> Parser<'a> {
                 plain.push((key, value));
             }
         }
-        let name = self.resolve(raw_name, false)?;
+        let name = self.name(raw_name, false)?;
         for (key, value) in plain {
-            attrs.push((self.resolve(key, true)?, value));
+            attrs.push((self.name(key, true)?, value.into_boxed_str()));
         }
         Ok((raw_name, Element { name, attrs, children: Vec::new() }, self_closing))
     }
 
     fn lookup(&self, prefix: &str) -> Option<&str> {
         self.bindings.iter().rev().find(|(p, _)| *p == prefix).map(|(_, u)| u.as_str())
+    }
+
+    /// The normalised form of a raw name, shared with equal names.
+    fn name(&mut self, raw: &str, is_attr: bool) -> Result<Name> {
+        let name = self.resolve(raw, is_attr)?;
+        if let Some(known) = self.names.get(name.as_str()) {
+            return Ok(known.clone());
+        }
+        self.count_memory(4 * size_of::<Name>(), name.len())?;
+        let name = Name::from(name);
+        self.names.insert(name.clone());
+        Ok(name)
     }
 
     /// Rewrites a raw qualified name to its normalised form.
@@ -906,5 +1009,28 @@ mod tests {
             assert!(parse(&src, &Limits::default()).is_ok());
             assert!(matches!(parse(&src, &limits), Err(OdfError::Limit(_))), "{}", &src[..20]);
         }
+    }
+
+    #[test]
+    fn equal_names_share_their_text() {
+        let root = parse("<a x='1'><b x='2'/><b/></a>", &Limits::default()).expect("parses");
+        let b: Vec<&Element> = root.elements().collect();
+        assert!(Arc::ptr_eq(&b[0].name.0, &b[1].name.0));
+        assert!(Arc::ptr_eq(&root.attrs[0].0 .0, &b[0].attrs[0].0 .0));
+        assert_eq!((size_of::<Node>(), size_of::<(Name, Box<str>)>()), (64, 32), "more memory for every element");
+    }
+
+    #[test]
+    fn elements_are_drained_in_order() {
+        let mut root = parse("<a>text<b/><c><d/></c><e/></a>", &Limits::default()).expect("parses");
+        root.child_mut("c").expect("c").children.clear();
+        let mut seen = Vec::new();
+        root.drain_elements(|e| {
+            seen.push((e.name.to_string(), e.children.len()));
+            if e.name == "c" { Err(OdfError::invalid("stop")) } else { Ok(()) }
+        })
+        .expect_err("stops at the first error");
+        assert_eq!(seen, [("b".to_owned(), 0), ("c".to_owned(), 0)]);
+        assert!(root.children.is_empty());
     }
 }

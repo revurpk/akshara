@@ -291,10 +291,11 @@ impl Loader<'_> {
         Ok(())
     }
 
-    /// Walks the children of a table (or of one of its grouping elements).
-    fn load_table_children(&mut self, sheet: usize, parent: &Element, row: &mut u32, col: &mut u32) -> Result<()> {
-        for child in parent.elements() {
-            match child.name.as_str() {
+    /// Converts and frees the children of a table (or of one of its grouping
+    /// elements).
+    fn load_table_children(&mut self, sheet: usize, parent: &mut Element, row: &mut u32, col: &mut u32) -> Result<()> {
+        parent.drain_elements(|child| {
+            match child.name.clone().as_str() {
                 "table:table-column" => {
                     let repeat = child
                         .attr("table:number-columns-repeated")
@@ -328,17 +329,17 @@ impl Loader<'_> {
                 | "table:table-row-group" => self.load_table_children(sheet, child, row, col)?,
                 _ => {}
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 
 /// Loads a workbook from the bytes of an `.ods` file.
 pub fn load_ods(bytes: &[u8], limits: &Limits) -> Result<Workbook> {
-    let package =
+    let mut package =
         Package::read_filtered(bytes, limits, |name| matches!(name, "content.xml" | "styles.xml" | "meta.xml"))?;
     package.expect_mimetype(&[ns::MIME_ODS])?;
-    let content = package.require_xml("content.xml", limits)?;
+    let mut content = package.take_xml("content.xml", limits)?.ok_or_else(|| OdfError::invalid("package has no content.xml"))?;
 
     let mut loader = Loader {
         wb: Workbook::empty(),
@@ -385,16 +386,21 @@ pub fn load_ods(bytes: &[u8], limits: &Limits) -> Result<Workbook> {
     }
 
     let spreadsheet = content
-        .descend(&["office:body", "office:spreadsheet"])
+        .child_mut("office:body")
+        .and_then(|b| b.child_mut("office:spreadsheet"))
         .ok_or_else(|| OdfError::invalid("document has no spreadsheet body"))?;
-    for table in spreadsheet.children_named("table:table") {
+    spreadsheet.drain_elements(|table| {
+        if table.name != "table:table" {
+            return Ok(());
+        }
         let sheet = loader.wb.push_loaded_sheet(table.attr("table:name").unwrap_or(""))?;
         let (mut row, mut col) = (0u32, 0u32);
         loader.header_rows = None;
         loader.load_table_children(sheet, table, &mut row, &mut col)?;
         let range = table.attr("table:print-ranges").and_then(parse_print_range);
         loader.wb.load_print_area(sheet, PrintArea { range, repeat_rows: loader.header_rows });
-    }
+        Ok(())
+    })?;
 
     let mut wb = loader.wb;
     if let Some(meta) = package.get_xml("meta.xml", limits)? {

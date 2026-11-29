@@ -674,39 +674,60 @@ impl Importer<'_> {
     }
 
     fn body(&mut self, parent: &Element, depth: usize) -> Result<()> {
-        for child in parent.elements() {
-            match child.name.as_str() {
-                "text:p" | "text:h" => self.top_paragraph(child, depth)?,
-                "draw:frame" | "draw:a" => {
-                    let mut frames = Vec::new();
-                    if child.name == "draw:frame" {
-                        frames.push(child);
-                    } else {
-                        anchored(child, &mut frames, 0);
-                    }
-                    self.frames(&frames, Align::Center, depth)?;
-                }
-                n if office_draw::odg::is_shape_element(n) => self.frames(&[child], Align::Center, depth)?,
-                "text:list" => {
-                    let mut out = Vec::new();
-                    self.list(child, None, 0, &mut out)?;
-                    self.blocks.extend(out.into_iter().map(Block::Paragraph));
-                }
-                "table:table" => {
-                    let t = self.table(child)?;
-                    self.blocks.push(Block::Table(t));
-                }
-                "text:section" | "text:index-body" | "text:table-of-content" | "text:alphabetical-index"
-                | "text:illustration-index" | "text:bibliography"
-                    if depth < 16 =>
-                {
-                    self.body(child, depth + 1)?
-                }
-                _ => {}
+        parent.elements().try_for_each(|child| self.body_element(child, depth))
+    }
+
+    /// Like [`body`](Self::body), but frees everything once it is converted.
+    fn drain_body(&mut self, parent: &mut Element, depth: usize) -> Result<()> {
+        parent.drain_elements(|child| {
+            if is_section(&child.name) && depth < 16 {
+                self.drain_body(child, depth + 1)
+            } else {
+                self.body_element(child, depth)
             }
+        })
+    }
+
+    fn body_element(&mut self, child: &Element, depth: usize) -> Result<()> {
+        match child.name.as_str() {
+            "text:p" | "text:h" => self.top_paragraph(child, depth)?,
+            "draw:frame" | "draw:a" => {
+                let mut frames = Vec::new();
+                if child.name == "draw:frame" {
+                    frames.push(child);
+                } else {
+                    anchored(child, &mut frames, 0);
+                }
+                self.frames(&frames, Align::Center, depth)?;
+            }
+            n if office_draw::odg::is_shape_element(n) => self.frames(&[child], Align::Center, depth)?,
+            "text:list" => {
+                let mut out = Vec::new();
+                self.list(child, None, 0, &mut out)?;
+                self.blocks.extend(out.into_iter().map(Block::Paragraph));
+            }
+            "table:table" => {
+                let t = self.table(child)?;
+                self.blocks.push(Block::Table(t));
+            }
+            name if is_section(name) && depth < 16 => self.body(child, depth + 1)?,
+            _ => {}
         }
         Ok(())
     }
+}
+
+/// Elements whose content belongs to the text around them.
+fn is_section(name: &str) -> bool {
+    matches!(
+        name,
+        "text:section"
+            | "text:index-body"
+            | "text:table-of-content"
+            | "text:alphabetical-index"
+            | "text:illustration-index"
+            | "text:bibliography"
+    )
 }
 
 fn table_rows(table: &Element) -> Vec<&Element> {
@@ -737,11 +758,11 @@ fn push_text(runs: &mut Vec<Run>, text: &str, attrs: &TextAttrs) {
 pub fn load_odt(bytes: &[u8], limits: &Limits) -> Result<Document> {
     // Everything but previews and editor settings: pictures and embedded
     // drawings are needed too.
-    let package = Package::read_filtered(bytes, limits, |n| {
+    let mut package = Package::read_filtered(bytes, limits, |n| {
         !(n.starts_with("Thumbnails/") || n.starts_with("Configurations2/") || n == "settings.xml" || n.starts_with("ObjectReplacements/"))
     })?;
     package.expect_mimetype(&[ns::MIME_ODT])?;
-    let content = package.require_xml("content.xml", limits)?;
+    let mut content = package.take_xml("content.xml", limits)?.ok_or_else(|| OdfError::invalid("package has no content.xml"))?;
     let styles_doc = package.get_xml("styles.xml", limits)?;
 
     let mut font_faces = HashMap::new();
@@ -807,9 +828,10 @@ pub fn load_odt(bytes: &[u8], limits: &Limits) -> Result<Document> {
     importer.text_width = (page.width - 2.0 * page.margin).max(72.0);
 
     let text = content
-        .descend(&["office:body", "office:text"])
+        .child_mut("office:body")
+        .and_then(|b| b.child_mut("office:text"))
         .ok_or_else(|| OdfError::invalid("document has no text body"))?;
-    importer.body(text, 0)?;
+    importer.drain_body(text, 0)?;
 
     let mut doc = Document::from_blocks(importer.blocks).with_page(page, header, footer);
     if let Some(meta) = package.get_xml("meta.xml", limits)? {

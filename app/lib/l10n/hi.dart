@@ -2,6 +2,14 @@
 // Machine-assisted translation: please send corrections from native speakers.
 
 const Map<String, String> hiStrings = {
+  "The latest release is not signed by the makers of Akshara. Do not install it.": "नवीनतम संस्करण पर अक्षर के निर्माताओं के हस्ताक्षर नहीं हैं। इसे इंस्टॉल न करें।",
+  "Choose the downloaded file": "डाउनलोड की गई फ़ाइल चुनें",
+  "This file is genuine": "यह फ़ाइल असली है",
+  "{name} is exactly the file that the makers of Akshara signed.": "{name} ठीक वही फ़ाइल है जिस पर अक्षर के निर्माताओं ने हस्ताक्षर किए हैं।",
+  "Do not open this file": "यह फ़ाइल न खोलें",
+  "It is not part of Akshara {version}, or it was changed or damaged. Delete it and download it again.": "यह अक्षर {version} का हिस्सा नहीं है, या बदल दी गई है या खराब है। इसे हटाकर फिर से डाउनलोड करें।",
+  "Before you install it, check the downloaded file: About → Check a downloaded file…": "इंस्टॉल करने से पहले डाउनलोड की गई फ़ाइल जाँचें: परिचय → डाउनलोड की गई फ़ाइल जाँचें…",
+  "Check a downloaded file…": "डाउनलोड की गई फ़ाइल जाँचें…",
   "GitHub did not answer in time.": "GitHub ने समय पर उत्तर नहीं दिया।",
   "GitHub gave an unexpected answer.": "GitHub से अप्रत्याशित उत्तर मिला।",
   "GitHub could not be reached. Is this device connected to the internet?": "GitHub तक नहीं पहुँचा जा सका। क्या यह डिवाइस इंटरनेट से जुड़ा है?",

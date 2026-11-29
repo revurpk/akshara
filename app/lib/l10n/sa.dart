@@ -2,6 +2,14 @@
 // Machine-assisted translation: please send corrections from native speakers.
 
 const Map<String, String> saStrings = {
+  "The latest release is not signed by the makers of Akshara. Do not install it.": "नूतनतमे संस्करणे अक्षरस्य निर्मातॄणां हस्ताक्षरं नास्ति। एतत् मा स्थापयतु।",
+  "Choose the downloaded file": "अवारोपितां सञ्चिकां चिनोतु",
+  "This file is genuine": "एषा सञ्चिका प्रामाणिकी",
+  "{name} is exactly the file that the makers of Akshara signed.": "{name} सा एव सञ्चिका यस्याम् अक्षरस्य निर्मातारः हस्ताक्षरं कृतवन्तः।",
+  "Do not open this file": "एतां सञ्चिकां मा उद्घाटयतु",
+  "It is not part of Akshara {version}, or it was changed or damaged. Delete it and download it again.": "एषा अक्षरस्य {version} संस्करणस्य भागः नास्ति, अथवा परिवर्तिता दूषिता वा। एताम् अपाकृत्य पुनः अवारोपयतु।",
+  "Before you install it, check the downloaded file: About → Check a downloaded file…": "स्थापनात् पूर्वम् अवारोपितां सञ्चिकां परीक्षताम्: परिचयः → अवारोपितां सञ्चिकां परीक्षताम्…",
+  "Check a downloaded file…": "अवारोपितां सञ्चिकां परीक्षताम्…",
   "GitHub did not answer in time.": "GitHub समये उत्तरं न अददात्।",
   "GitHub gave an unexpected answer.": "GitHub अनपेक्षितम् उत्तरम् अददात्।",
   "GitHub could not be reached. Is this device connected to the internet?": "GitHub प्राप्तुं न शक्तम्। किम् एतत् उपकरणम् अन्तर्जालेन संयुक्तम्?",

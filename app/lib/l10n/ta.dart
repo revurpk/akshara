@@ -2,6 +2,14 @@
 // Machine-assisted translation: please send corrections from native speakers.
 
 const Map<String, String> taStrings = {
+  "The latest release is not signed by the makers of Akshara. Do not install it.": "சமீபத்திய பதிப்பில் அக்ஷராவை உருவாக்கியவர்களின் கையொப்பம் இல்லை. இதை நிறுவ வேண்டாம்.",
+  "Choose the downloaded file": "பதிவிறக்கிய கோப்பைத் தேர்ந்தெடுக்கவும்",
+  "This file is genuine": "இந்தக் கோப்பு உண்மையானது",
+  "{name} is exactly the file that the makers of Akshara signed.": "{name} அக்ஷராவை உருவாக்கியவர்கள் கையொப்பமிட்ட அதே கோப்பு.",
+  "Do not open this file": "இந்தக் கோப்பைத் திறக்க வேண்டாம்",
+  "It is not part of Akshara {version}, or it was changed or damaged. Delete it and download it again.": "இது அக்ஷரா {version} இன் பகுதி அல்ல, அல்லது மாற்றப்பட்டுள்ளது அல்லது சேதமடைந்துள்ளது. இதை நீக்கிவிட்டு மீண்டும் பதிவிறக்கவும்.",
+  "Before you install it, check the downloaded file: About → Check a downloaded file…": "நிறுவும் முன் பதிவிறக்கிய கோப்பைச் சரிபார்க்கவும்: பற்றி → பதிவிறக்கிய கோப்பைச் சரிபார்…",
+  "Check a downloaded file…": "பதிவிறக்கிய கோப்பைச் சரிபார்…",
   "GitHub did not answer in time.": "GitHub உரிய நேரத்தில் பதிலளிக்கவில்லை.",
   "GitHub gave an unexpected answer.": "GitHub எதிர்பாராத பதிலை அளித்தது.",
   "GitHub could not be reached. Is this device connected to the internet?": "GitHub ஐ அணுக முடியவில்லை. இந்தச் சாதனம் இணையத்துடன் இணைக்கப்பட்டுள்ளதா?",

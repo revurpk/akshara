@@ -166,14 +166,45 @@ jobs:
         run: |
           scripts/install-flutter.sh "$HOME/flutter"
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+      - name: Permanent signing key
+        # Only for releases. Without the secrets, the debug key is used.
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE: ${{ secrets.AKSHARA_ANDROID_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            (umask 077 && printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/android.p12")
+            echo "AKSHARA_ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/android.p12" >> "$GITHUB_ENV"
+          else
+            echo "::warning::There is no permanent Android key; this version cannot be updated in place."
+          fi
       - name: Build the APKs
         # The runner image provides the Android SDK and NDK (ANDROID_NDK_HOME).
+        env:
+          AKSHARA_ANDROID_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.AKSHARA_ANDROID_PASSWORD || '' }}
         run: packaging/android/build-apk.sh
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/android.p12"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: akshara-android
           path: dist/*.apk
           if-no-files-found: error
+
+  # Signing is optional: this only warns, and the release does not wait for
+  # it. A release without a public key cannot check the next one.
+  signing-key:
+    name: Public release key
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check that Akshara contains a key
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo run --locked -p office-release --example check -- --keys \
+            || echo "::warning::Akshara contains no valid release key, so this version does not check signatures (docs/building.md)."
 
   release:
     name: Draft GitHub release
@@ -182,12 +213,20 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # For the attestations.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: akshara-*
           path: dist
           merge-multiple: true
+      - name: Attest which commit the packages were built from
+        # scripts/sign-release.sh checks this before signing.
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/akshara-*
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}

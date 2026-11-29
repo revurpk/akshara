@@ -1,0 +1,15 @@
+## What's new
+
+Some *notes*.
+
+```
+-----BEGIN AKSHARA RELEASE-----
+Akshara release 0.3.7
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  akshara-0.3.7-x
+-----AKSHARA RELEASE SIGNATURE-----
+untrusted comment: signature from rsign secret key
+RUTPkoSn7jM9Yr4RpBbq+0aOzvjIjc6npuSNZkH2okhxciGUKdXzf7EBk1hDSoZr7bP/rIvYskm8hd/ErHCptVxW0FTAWf5N9Qw=
+trusted comment: test bad_upper_hash
+XvyI4S2XM9bkNePvKP81tlR7BuEc+cOheMDW6Op3canjlNYILBnJ2OW2KK4CGYjNMaVldkm+9+2bXtvx2OjGAQ==
+-----END AKSHARA RELEASE-----
+```

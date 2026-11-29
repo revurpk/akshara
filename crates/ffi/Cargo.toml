@@ -20,6 +20,7 @@ office-math.workspace = true
 office-indic.workspace = true
 office-voice.workspace = true
 office-ai.workspace = true
+office-release.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 

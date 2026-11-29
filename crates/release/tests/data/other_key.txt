@@ -1,0 +1,16 @@
+## What's new
+
+Some *notes*.
+
+```
+-----BEGIN AKSHARA RELEASE-----
+Akshara release 0.3.7
+8da79a819db33c565b0c200c57c31dec6752178995ef22476a54a52fa4ad412d  akshara-0.3.7-linux-x64.tar.gz
+e7f77bb367b2d45570a372bcf229c62c8edc3e2effdc1dc89930b482f1871af8  akshara-0.3.7-windows-x64-setup.exe
+-----AKSHARA RELEASE SIGNATURE-----
+untrusted comment: signature from rsign secret key
+RUTGZZWBjH9TmQ9chfJAemqACXxkT1A0WXkZKC0+NMeFK+tbBgEya0hF7J55GoyAtc09fV3v0lwDwemjpgLIUO2ee6KxvLrkHwA=
+trusted comment: test other_key
+NiIwsRF1W7o2DZTIQtp0oEZfeTMHrh98xSYUhaGwYp/56M4/x7ZmJ3L+GinFSUz1UL2K7qIDPPA3jA8HQbpJDQ==
+-----END AKSHARA RELEASE-----
+```

@@ -214,6 +214,15 @@ impl Package {
         }
     }
 
+    /// Like [`get_xml`](Self::get_xml), but removes the entry and frees its
+    /// text once it is parsed. For the large streams that are used once.
+    pub fn take_xml(&mut self, name: &str, limits: &Limits) -> Result<Option<Element>> {
+        match self.entries.remove(name) {
+            Some(data) => xml::parse_bytes(&data, limits).map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// Parses a mandatory XML entry.
     pub fn require_xml(&self, name: &str, limits: &Limits) -> Result<Element> {
         self.get_xml(name, limits)?

@@ -766,27 +766,28 @@ impl Importer<'_> {
         Ok(table)
     }
 
-    fn body(&mut self, parent: &Element, out: &mut Vec<Block>, depth: usize) -> Result<()> {
+    /// Converts and frees everything in `parent`.
+    fn body(&mut self, parent: &mut Element, out: &mut Vec<Block>, depth: usize) -> Result<()> {
         if depth > 16 {
             return Ok(());
         }
-        for child in parent.elements() {
-            match child.name.as_str() {
+        parent.drain_elements(|child| {
+            match child.name.clone().as_str() {
                 "w:p" => self.paragraph(child, out)?,
                 "w:tbl" => {
                     let t = self.table(child)?;
                     out.push(Block::Table(t));
                 }
                 "w:sdt" => {
-                    if let Some(c) = child.child("w:sdtContent") {
+                    if let Some(c) = child.child_mut("w:sdtContent") {
                         self.body(c, out, depth + 1)?;
                     }
                 }
                 "w:customXml" | "w:ins" | "w:moveTo" => self.body(child, out, depth + 1)?,
                 _ => {}
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 
@@ -837,17 +838,17 @@ fn read_numbering(xml: &Element) -> HashMap<String, Vec<bool>> {
 /// Loads a document from the bytes of a `.docx` file.
 pub fn load_docx(bytes: &[u8], limits: &Limits) -> Result<Document> {
     ooxml::reject_binary_office(bytes)?;
-    let package = Package::read_filtered(bytes, limits, |n| {
+    let mut package = Package::read_filtered(bytes, limits, |n| {
         (n.starts_with("word/") && (n.ends_with(".xml") || n.ends_with(".rels")))
             || n.starts_with("word/media/")
             || n == "_rels/.rels"
             || n == "docProps/core.xml"
     })?;
     let main = ooxml::main_part(&package, "word/document.xml", limits)?;
-    let document = package
-        .get_xml(&main, limits)?
+    let mut document = package
+        .take_xml(&main, limits)?
         .ok_or_else(|| OdfError::invalid("not a Word document (no word/document.xml)"))?;
-    let body = document.child("w:body").ok_or_else(|| OdfError::invalid("Word document has no body"))?;
+    let body = document.child_mut("w:body").ok_or_else(|| OdfError::invalid("Word document has no body"))?;
     let rels = ooxml::relationships(&package, &main, limits)?;
     let part = |kind: &str| rels.values().find(|r| r.kind.ends_with(kind) && !r.external).map(|r| r.target.clone());
     let styles = match part("/styles") {
@@ -860,6 +861,8 @@ pub fn load_docx(bytes: &[u8], limits: &Limits) -> Result<Document> {
     };
     let mut importer = Importer { limits, styles, numbering, rels: rels.clone(), blocks: 0, in_text_box: false, package: &package };
     let mut blocks = Vec::new();
+    // The page setup, which is needed after the rest has been freed.
+    let sect = body.child("w:sectPr").cloned();
     importer.body(body, &mut blocks, 0)?;
     // Drop a trailing page break left by the last section.
     while matches!(blocks.last(), Some(Block::PageBreak)) {
@@ -869,7 +872,7 @@ pub fn load_docx(bytes: &[u8], limits: &Limits) -> Result<Document> {
     // Page size, margin, header and footer from the last section.
     let mut page = PageSetup::default();
     let (mut header, mut footer) = (Vec::new(), Vec::new());
-    if let Some(sect) = body.child("w:sectPr") {
+    if let Some(sect) = &sect {
         if let Some(size) = sect.child("w:pgSz") {
             if let (Some(w), Some(h)) = (twips(size.attr("w:w")), twips(size.attr("w:h"))) {
                 page.width = w;

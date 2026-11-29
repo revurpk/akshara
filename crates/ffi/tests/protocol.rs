@@ -760,3 +760,12 @@ fn buffers_are_aligned_and_the_length_need_not_be() {
         akshara_free(out, len);
     }
 }
+
+#[test]
+fn unsigned_releases_are_refused() {
+    assert!(ok(json!({"op": "release.signed"})).is_boolean());
+    for notes in ["", "## What's new", include_str!("../../release/tests/data/good.txt")] {
+        assert_eq!(err_kind(json!({"op": "release.verify", "notes": notes})), "invalid");
+        assert_eq!(err_kind(json!({"op": "release.check_file", "notes": notes, "path": temp("x")})), "invalid");
+    }
+}

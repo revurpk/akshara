@@ -42,6 +42,9 @@ Colours are `"#rrggbb"` strings, or `null` to reset.
 | `save` | `doc`, `path` (format from the extension: writer odt docx txt html md / calc ods xlsx csv tsv / impress odp / draw odg / impress and draw also svg png txt / math odf mml), `sheet?`, `sanitize?` (CSV), `page?` (svg, png) | info; odt, docx, ods, xlsx, odp and odg clear "modified" |
 | `close` | `doc` | `true` if it was open |
 | `snapshot` | `doc`, `path`, `info?` (any JSON) | null: writes a copy for crash recovery, readable only by the user, and `info` to `<path>.json`; "modified" does not change |
+| `release.signed` | | whether this build has keys to check releases with |
+| `release.verify` | `notes` (release notes) | `{version, files}` from the signed manifest, or an error |
+| `release.check_file` | `notes`, `path` | the name of the release's file with exactly this content, or an error |
 | `mark_modified` | `doc` | null (no effect on formulas, whose changes the app tracks) |
 | `info` | `doc` | `{kind, modified, can_undo, can_redo, title}`; `modified` stays true while a save is being written |
 | `undo` / `redo` | `doc` | `true` if something changed |

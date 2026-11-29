@@ -1,0 +1,6 @@
+# The public keys that releases of Akshara are signed with, one per line
+# (the line starting with "RW" of a minisign or rsign .pub file). A release is
+# accepted if any of them signed it, so keep a second key as a backup.
+# Create them with scripts/create-release-key.sh. Without any key, Akshara
+# does not check signatures, and recommends releases by their version number;
+# the release workflow then shows a warning.

@@ -49,7 +49,7 @@ impl Default for Limits {
             ratio_floor: 8 << 20,
             max_xml_depth: 256,
             max_xml_nodes: 4_000_000,
-            max_xml_memory: if small { 256 << 20 } else { 1 << 30 },
+            max_xml_memory: if small { 192 << 20 } else { 768 << 20 },
             max_xml_attributes: 1024,
             max_cells: 4_000_000,
             max_blocks: 2_000_000,

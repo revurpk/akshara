@@ -2,6 +2,14 @@
 // Machine-assisted translation: please send corrections from native speakers.
 
 const Map<String, String> teStrings = {
+  "The latest release is not signed by the makers of Akshara. Do not install it.": "తాజా వెర్షన్‌పై అక్షర తయారీదారుల సంతకం లేదు. దీన్ని ఇన్‌స్టాల్ చేయకండి.",
+  "Choose the downloaded file": "డౌన్‌లోడ్ చేసిన ఫైల్‌ను ఎంచుకోండి",
+  "This file is genuine": "ఈ ఫైల్ అసలైనదే",
+  "{name} is exactly the file that the makers of Akshara signed.": "{name} అక్షర తయారీదారులు సంతకం చేసిన ఫైలే.",
+  "Do not open this file": "ఈ ఫైల్‌ను తెరవకండి",
+  "It is not part of Akshara {version}, or it was changed or damaged. Delete it and download it again.": "ఇది అక్షర {version} లో భాగం కాదు, లేదా మార్చబడింది లేదా పాడైంది. దీన్ని తొలగించి మళ్ళీ డౌన్‌లోడ్ చేయండి.",
+  "Before you install it, check the downloaded file: About → Check a downloaded file…": "ఇన్‌స్టాల్ చేసే ముందు డౌన్‌లోడ్ చేసిన ఫైల్‌ను తనిఖీ చేయండి: గురించి → డౌన్‌లోడ్ చేసిన ఫైల్‌ను తనిఖీ చేయి…",
+  "Check a downloaded file…": "డౌన్‌లోడ్ చేసిన ఫైల్‌ను తనిఖీ చేయి…",
   "GitHub did not answer in time.": "GitHub సమయానికి జవాబివ్వలేదు.",
   "GitHub gave an unexpected answer.": "GitHub ఊహించని జవాబిచ్చింది.",
   "GitHub could not be reached. Is this device connected to the internet?": "GitHub ను చేరుకోలేకపోయాం. ఈ పరికరం ఇంటర్నెట్‌కు అనుసంధానమై ఉందా?",

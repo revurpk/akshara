@@ -2,6 +2,14 @@
 // Machine-assisted translation: please send corrections from native speakers.
 
 const Map<String, String> knStrings = {
+  "The latest release is not signed by the makers of Akshara. Do not install it.": "ಇತ್ತೀಚಿನ ಆವೃತ್ತಿಗೆ ಅಕ್ಷರ ತಯಾರಕರ ಸಹಿ ಇಲ್ಲ. ಇದನ್ನು ಸ್ಥಾಪಿಸಬೇಡಿ.",
+  "Choose the downloaded file": "ಡೌನ್‌ಲೋಡ್ ಮಾಡಿದ ಕಡತವನ್ನು ಆರಿಸಿ",
+  "This file is genuine": "ಈ ಕಡತ ಅಸಲಿ",
+  "{name} is exactly the file that the makers of Akshara signed.": "{name} ಅಕ್ಷರ ತಯಾರಕರು ಸಹಿ ಮಾಡಿದ ಅದೇ ಕಡತ.",
+  "Do not open this file": "ಈ ಕಡತವನ್ನು ತೆರೆಯಬೇಡಿ",
+  "It is not part of Akshara {version}, or it was changed or damaged. Delete it and download it again.": "ಇದು ಅಕ್ಷರ {version} ರ ಭಾಗವಲ್ಲ, ಅಥವಾ ಬದಲಾಯಿಸಲಾಗಿದೆ ಅಥವಾ ಹಾಳಾಗಿದೆ. ಇದನ್ನು ಅಳಿಸಿ ಮತ್ತೆ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ.",
+  "Before you install it, check the downloaded file: About → Check a downloaded file…": "ಸ್ಥಾಪಿಸುವ ಮೊದಲು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿದ ಕಡತವನ್ನು ಪರಿಶೀಲಿಸಿ: ಕುರಿತು → ಡೌನ್‌ಲೋಡ್ ಮಾಡಿದ ಕಡತ ಪರಿಶೀಲಿಸಿ…",
+  "Check a downloaded file…": "ಡೌನ್‌ಲೋಡ್ ಮಾಡಿದ ಕಡತ ಪರಿಶೀಲಿಸಿ…",
   "GitHub did not answer in time.": "GitHub ಸಮಯಕ್ಕೆ ಉತ್ತರಿಸಲಿಲ್ಲ.",
   "GitHub gave an unexpected answer.": "GitHub ಅನಿರೀಕ್ಷಿತ ಉತ್ತರ ನೀಡಿತು.",
   "GitHub could not be reached. Is this device connected to the internet?": "GitHub ತಲುಪಲಾಗಲಿಲ್ಲ. ಈ ಸಾಧನ ಇಂಟರ್ನೆಟ್‌ಗೆ ಸಂಪರ್ಕಗೊಂಡಿದೆಯೇ?",

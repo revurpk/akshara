@@ -193,6 +193,11 @@ C ABI carrying JSON.
   them, so no call blocks the UI. The Whisper model is loaded once per path,
   while the user is still speaking.
 
+- Parsed XML shares the text of equal names. The main stream of a package is
+  removed once it is parsed, and the text document and spreadsheet importers
+  free each paragraph or row once it is converted
+  (`Element::drain_elements`), so the file, its XML tree and the finished
+  document are never all in memory at once.
 - The registry lock is held only while a document is used. Opening, writing
   files, drawing pictures, recording and Ollama requests happen outside it,
   so they never hold up the UI. `save` serialises under the lock, clears
@@ -207,6 +212,8 @@ C ABI carrying JSON.
   seconds, and when the app goes to the background (`snapshot`). Each running
   app holds a file lock, which the system releases when it ends in any way,
   so copies of other sessions whose lock is free were left by a crash.
+- **crates/release** (`office-release`) checks the signed list of a
+  release's packages, for the app and for `scripts/sign-release.sh`.
 - **core/update_check.dart** is the only code that uses the internet (see
   [security.md](security.md)).
 - **main.dart** handles the request to close the window, quit, or (on

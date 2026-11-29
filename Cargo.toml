@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/odf", "crates/math", "crates/calc", "crates/writer", "crates/draw", "crates/voice", "crates/ai", "crates/ffi", "crates/indic", "tools/icongen", "tools/fatlib"]
+members = ["crates/odf", "crates/math", "crates/calc", "crates/writer", "crates/draw", "crates/voice", "crates/ai", "crates/release", "crates/ffi", "crates/indic", "tools/icongen", "tools/fatlib"]
 # Vendored third-party code keeps its own manifest and lints.
 exclude = ["third_party/teltools"]
-default-members = ["crates/odf", "crates/math", "crates/calc", "crates/writer", "crates/draw", "crates/voice", "crates/ai", "crates/ffi", "crates/indic"]
+default-members = ["crates/odf", "crates/math", "crates/calc", "crates/writer", "crates/draw", "crates/voice", "crates/ai", "crates/release", "crates/ffi", "crates/indic"]
 
 [workspace.package]
-version = "0.3.6"
+version = "0.3.7"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.85"
@@ -20,6 +20,7 @@ office-math = { path = "crates/math" }
 office-indic = { path = "crates/indic" }
 office-voice = { path = "crates/voice" }
 office-ai = { path = "crates/ai" }
+office-release = { path = "crates/release" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

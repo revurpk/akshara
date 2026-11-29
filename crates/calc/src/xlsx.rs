@@ -264,7 +264,7 @@ struct SheetReader<'a> {
 }
 
 impl SheetReader<'_> {
-    fn read(&mut self, sheet: usize, xml: &Element, first: bool) -> Result<()> {
+    fn read(&mut self, sheet: usize, xml: &mut Element, first: bool) -> Result<()> {
         // Column widths: Excel measures in characters of the default font
         // (about 7 px each, plus 5 px padding, at 96 dpi).
         for col in xml.child("x:cols").into_iter().flat_map(|c| c.children_named("x:col")) {
@@ -282,67 +282,74 @@ impl SheetReader<'_> {
             }
         }
 
-        let mut shared_formulas: HashMap<&str, (CellAddr, Expr)> = HashMap::new();
+        let mut shared_formulas: HashMap<String, (CellAddr, Expr)> = HashMap::new();
         let mut next_row = 0u32;
-        for row in xml.child("x:sheetData").into_iter().flat_map(|d| d.children_named("x:row")) {
-            let row_index = row.attr("r").and_then(|r| r.parse::<u32>().ok()).map(|r| r.saturating_sub(1)).unwrap_or(next_row);
-            next_row = row_index.saturating_add(1);
-            let mut next_col = 0u32;
-            for c in row.children_named("x:c") {
-                let addr = c.attr("r").and_then(CellAddr::parse).unwrap_or(CellAddr::new(row_index, next_col));
-                next_col = addr.col.saturating_add(1);
-                if addr.row >= MAX_ROWS || addr.col >= MAX_COLS {
-                    continue;
+        // Converted and freed row by row.
+        if let Some(data) = xml.child_mut("x:sheetData") {
+            data.drain_elements(|row| {
+                if row.name != "x:row" {
+                    return Ok(());
                 }
-                self.cells += 1;
-                if self.cells > self.limits.max_cells {
-                    return Err(OdfError::limit(format!("workbook has more than {} cells", self.limits.max_cells)));
-                }
-                let style_index = c.attr("s").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
-                let style = self.styles.get(style_index).copied().unwrap_or(0);
-                let raw = c.child("x:v").map(Element::text_content);
-                let value = match c.attr("t").unwrap_or("n") {
-                    "s" => raw
-                        .and_then(|i| i.trim().parse::<usize>().ok())
-                        .and_then(|i| self.shared.get(i))
-                        .map(|s| Value::Text(s.clone()))
-                        .unwrap_or_default(),
-                    "str" => raw.map(Value::Text).unwrap_or_default(),
-                    "inlineStr" => c.child("x:is").map(|is| Value::Text(string_item(is))).unwrap_or_default(),
-                    "b" => raw.map(|v| Value::Bool(v.trim() == "1" || v.trim() == "true")).unwrap_or_default(),
-                    "e" => raw.map(|v| Value::Error(ErrorKind::parse(v.trim()).unwrap_or(ErrorKind::Value))).unwrap_or_default(),
-                    "d" => raw.as_deref().and_then(iso_date).map(Value::Number).unwrap_or_default(),
-                    _ => raw.and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).map(Value::Number).unwrap_or_default(),
-                };
-                // Dates in the 1904 system are 1462 days later in ours.
-                let value = match value {
-                    Value::Number(n) if self.date1904 && is_date(&self.wb.style_by_id(style).format) => Value::Number(n + 1462.0),
-                    v => v,
-                };
-                let expr = c.child("x:f").and_then(|f| {
-                    let text = f.text_content();
-                    if f.attr("t") == Some("shared") {
-                        let si = f.attr("si")?;
-                        if !text.trim().is_empty() {
-                            let e = formula(&text)?;
-                            shared_formulas.insert(si, (addr, e.clone()));
-                            return Some(e);
-                        }
-                        let (origin, e) = shared_formulas.get(si)?;
-                        return Some(e.shifted(i64::from(addr.row) - i64::from(origin.row), i64::from(addr.col) - i64::from(origin.col)));
+                let row_index = row.attr("r").and_then(|r| r.parse::<u32>().ok()).map(|r| r.saturating_sub(1)).unwrap_or(next_row);
+                next_row = row_index.saturating_add(1);
+                let mut next_col = 0u32;
+                for c in row.children_named("x:c") {
+                    let addr = c.attr("r").and_then(CellAddr::parse).unwrap_or(CellAddr::new(row_index, next_col));
+                    next_col = addr.col.saturating_add(1);
+                    if addr.row >= MAX_ROWS || addr.col >= MAX_COLS {
+                        continue;
                     }
-                    if text.trim().is_empty() { None } else { formula(&text) }
-                });
-                let content = match (expr, &value) {
-                    (Some(e), _) => Content::Formula(e),
-                    (None, Value::Number(n)) => Content::Number(*n),
-                    (None, Value::Text(t)) => Content::Text(t.clone()),
-                    (None, Value::Bool(b)) => Content::Bool(*b),
-                    (None, Value::Error(e)) => Content::Text(e.to_string()),
-                    (None, Value::Empty) => Content::Empty,
-                };
-                self.wb.load_cell(sheet, addr, content, value, style);
-            }
+                    self.cells += 1;
+                    if self.cells > self.limits.max_cells {
+                        return Err(OdfError::limit(format!("workbook has more than {} cells", self.limits.max_cells)));
+                    }
+                    let style_index = c.attr("s").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+                    let style = self.styles.get(style_index).copied().unwrap_or(0);
+                    let raw = c.child("x:v").map(Element::text_content);
+                    let value = match c.attr("t").unwrap_or("n") {
+                        "s" => raw
+                            .and_then(|i| i.trim().parse::<usize>().ok())
+                            .and_then(|i| self.shared.get(i))
+                            .map(|s| Value::Text(s.clone()))
+                            .unwrap_or_default(),
+                        "str" => raw.map(Value::Text).unwrap_or_default(),
+                        "inlineStr" => c.child("x:is").map(|is| Value::Text(string_item(is))).unwrap_or_default(),
+                        "b" => raw.map(|v| Value::Bool(v.trim() == "1" || v.trim() == "true")).unwrap_or_default(),
+                        "e" => raw.map(|v| Value::Error(ErrorKind::parse(v.trim()).unwrap_or(ErrorKind::Value))).unwrap_or_default(),
+                        "d" => raw.as_deref().and_then(iso_date).map(Value::Number).unwrap_or_default(),
+                        _ => raw.and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).map(Value::Number).unwrap_or_default(),
+                    };
+                    // Dates in the 1904 system are 1462 days later in ours.
+                    let value = match value {
+                        Value::Number(n) if self.date1904 && is_date(&self.wb.style_by_id(style).format) => Value::Number(n + 1462.0),
+                        v => v,
+                    };
+                    let expr = c.child("x:f").and_then(|f| {
+                        let text = f.text_content();
+                        if f.attr("t") == Some("shared") {
+                            let si = f.attr("si")?;
+                            if !text.trim().is_empty() {
+                                let e = formula(&text)?;
+                                shared_formulas.insert(si.to_owned(), (addr, e.clone()));
+                                return Some(e);
+                            }
+                            let (origin, e) = shared_formulas.get(si)?;
+                            return Some(e.shifted(i64::from(addr.row) - i64::from(origin.row), i64::from(addr.col) - i64::from(origin.col)));
+                        }
+                        if text.trim().is_empty() { None } else { formula(&text) }
+                    });
+                    let content = match (expr, &value) {
+                        (Some(e), _) => Content::Formula(e),
+                        (None, Value::Number(n)) => Content::Number(*n),
+                        (None, Value::Text(t)) => Content::Text(t.clone()),
+                        (None, Value::Bool(b)) => Content::Bool(*b),
+                        (None, Value::Error(e)) => Content::Text(e.to_string()),
+                        (None, Value::Empty) => Content::Empty,
+                    };
+                    self.wb.load_cell(sheet, addr, content, value, style);
+                }
+                Ok(())
+            })?;
         }
 
         if first {
@@ -437,12 +444,12 @@ pub fn load_xlsx(bytes: &[u8], limits: &Limits) -> Result<Workbook> {
         let index = reader.wb.push_loaded_sheet(s.attr("name").unwrap_or(""))?;
         let target = s.attr("r:id").and_then(|id| rels.get(id)).filter(|r| !r.external).map(|r| r.target.clone());
         // Chart sheets and missing parts give an empty sheet.
-        if let Some(xml) = match target {
+        if let Some(mut xml) = match target {
             Some(t) => package.get_xml(&t, limits)?,
             None => None,
         } {
             if xml.name == "x:worksheet" {
-                reader.read(index, &xml, i == 0)?;
+                reader.read(index, &mut xml, i == 0)?;
             }
         }
         if let Some(area) = areas.get(&i) {
