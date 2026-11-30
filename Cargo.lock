@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "akshara-ffi"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "office-ai",
  "office-calc",
@@ -639,7 +639,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fatlib"
-version = "0.3.7"
+version = "0.3.8"
 
 [[package]]
 name = "fdeflate"
@@ -1014,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "icongen"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "resvg",
 ]
@@ -1480,7 +1480,7 @@ dependencies = [
 
 [[package]]
 name = "office-ai"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -1488,7 +1488,7 @@ dependencies = [
 
 [[package]]
 name = "office-calc"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "office-odf",
  "proptest",
@@ -1496,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "office-draw"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "fontdb",
  "imagesize",
@@ -1511,7 +1511,7 @@ dependencies = [
 
 [[package]]
 name = "office-indic"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "proptest",
  "teltools",
@@ -1519,7 +1519,7 @@ dependencies = [
 
 [[package]]
 name = "office-math"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "office-odf",
  "proptest",
@@ -1529,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "office-odf"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "proptest",
  "zip",
@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "office-release"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "minisign-verify",
  "sha2",
@@ -1545,7 +1545,7 @@ dependencies = [
 
 [[package]]
 name = "office-voice"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "candle-core",
  "cpal",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "office-writer"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "flate2",
  "office-draw",

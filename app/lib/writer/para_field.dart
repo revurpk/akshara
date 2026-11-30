@@ -1,10 +1,12 @@
 // One editable paragraph: a text field that paints attributed runs.
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/fonts.dart';
 import '../core/translit.dart';
+import 'doc_selection.dart';
 import 'writer_page.dart';
 
 Color? _parseColor(Object? hex) {
@@ -142,6 +144,14 @@ TextAlign paraTextAlign(String? align) => switch (align) {
 
 /// Text controller that renders the paragraph's runs with their attributes.
 class ParaController extends TextEditingController {
+  ParaController(this.ref);
+
+  /// The paragraph this controller edits now.
+  ParaRef ref;
+
+  /// The selection when the page last looked at it.
+  TextSelection seen = const TextSelection.collapsed(offset: -1);
+
   List<Map<String, dynamic>> _runs = const [];
 
   /// The paragraph text as the core last reported it.
@@ -248,11 +258,25 @@ class ParaField extends StatefulWidget {
 
 class _ParaFieldState extends State<ParaField> {
   final _translit = TransliterationFormatter();
+  late final _typeOver = TypeOverFormatter(
+    active: () => widget.page.range.value != null,
+    typeOver: () => widget.page.typeOver(widget.controller),
+  );
+
+  // Keep the text field (and its input connection) when the paragraph's
+  // decoration changes, for example into a list item.
+  final _fieldKey = GlobalKey();
+  final _paintKey = GlobalKey();
+  bool _hideCaret = false;
+
+  /// The paragraph, also while a change that moved it is not yet built.
+  ParaRef get _ref => widget.controller.ref;
 
   @override
   void initState() {
     super.initState();
     widget.focusNode.addListener(_onFocus);
+    widget.page.range.addListener(_updateCaret);
   }
 
   @override
@@ -267,11 +291,19 @@ class _ParaFieldState extends State<ParaField> {
   @override
   void dispose() {
     widget.focusNode.removeListener(_onFocus);
+    widget.page.range.removeListener(_updateCaret);
     super.dispose();
   }
 
   void _onFocus() {
-    if (widget.focusNode.hasFocus) widget.page.onFocused(widget.paraRef);
+    if (widget.focusNode.hasFocus) widget.page.onFocused(_ref);
+    _updateCaret();
+  }
+
+  /// No caret while text is selected across paragraphs.
+  void _updateCaret() {
+    final hide = widget.focusNode.hasFocus && widget.page.range.value != null;
+    if (hide != _hideCaret && mounted) setState(() => _hideCaret = hide);
   }
 
   void _onChanged(String text) {
@@ -289,14 +321,17 @@ class _ParaFieldState extends State<ParaField> {
         text: old,
         selection: TextSelection.collapsed(offset: sel.baseOffset - 1),
       );
-      widget.page.onSplit(widget.paraRef, sel.baseOffset - 1, sel.baseOffset - 1);
+      widget.page.onSplit(_ref, sel.baseOffset - 1, sel.baseOffset - 1);
       return;
     }
-    widget.page.onTextChanged(widget.paraRef, text);
+    widget.page.onTextChanged(_ref, text);
   }
 
+  /// Keys that are not text editing shortcuts of every platform. Arrows,
+  /// Home, End, Page Up/Down, Delete and the clipboard arrive as intents.
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final page = widget.page;
     final keys = HardwareKeyboard.instance;
     final ctrl = keys.isControlPressed || keys.isMetaPressed;
     final shift = keys.isShiftPressed;
@@ -305,48 +340,35 @@ class _ParaFieldState extends State<ParaField> {
     final key = event.logicalKey;
     if (ctrl && shift && (key == LogicalKeyboardKey.keyP || key == LogicalKeyboardKey.keyB)) {
       // OpenOffice's shortcuts: Ctrl+Shift+P superscript, Ctrl+Shift+B subscript.
-      widget.page.toggleAttr(key == LogicalKeyboardKey.keyP ? 'superscript' : 'subscript');
+      page.toggleAttr(key == LogicalKeyboardKey.keyP ? 'superscript' : 'subscript');
       return KeyEventResult.handled;
     }
-    final editable = widget.focusNode.context?.findAncestorStateOfType<EditableTextState>();
-    final box = editable?.renderEditable;
-    // The caret's global position, for moves that keep it on screen.
-    Offset? caretPoint() {
-      if (box == null || !box.hasSize || !sel.isValid) return null;
-      return box.localToGlobal(box.getLocalRectForCaret(sel.extent).center);
+    if (ctrl && shift && key == LogicalKeyboardKey.keyV) {
+      page.paste(plain: true);
+      return KeyEventResult.handled;
     }
-
-    if (ctrl && !shift) {
-      // Word's document and paragraph moves (the text field alone would stop
-      // at the edges of this paragraph).
+    if (keys.isControlPressed && !keys.isAltPressed && defaultTargetPlatform != TargetPlatform.macOS) {
+      // Word's document and paragraph moves (Apple's arrive as intents).
       if (key == LogicalKeyboardKey.home || key == LogicalKeyboardKey.end) {
-        widget.page.onDocumentEdge(key == LogicalKeyboardKey.end);
+        page.moveToEdge(key == LogicalKeyboardKey.end, extend: shift);
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
-        widget.page.onParagraphJump(widget.paraRef, key == LogicalKeyboardKey.arrowDown, sel.isValid ? sel.start : 0);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowLeft && sel.isCollapsed && sel.baseOffset == 0) {
-        widget.page.onNavigate(widget.paraRef, false);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowRight && sel.isCollapsed && sel.baseOffset == c.text.length) {
-        widget.page.onNavigate(widget.paraRef, true);
+        page.moveByParagraph(key == LogicalKeyboardKey.arrowDown, extend: shift);
         return KeyEventResult.handled;
       }
     }
     if (ctrl) {
       if (key == LogicalKeyboardKey.keyB) {
-        widget.page.toggleAttr('bold');
+        page.toggleAttr('bold');
       } else if (key == LogicalKeyboardKey.keyI) {
-        widget.page.toggleAttr('italic');
+        page.toggleAttr('italic');
       } else if (key == LogicalKeyboardKey.keyU) {
-        widget.page.toggleAttr('underline');
+        page.toggleAttr('underline');
       } else if (key == LogicalKeyboardKey.keyZ && !shift) {
-        widget.page.undo();
+        page.undo();
       } else if (key == LogicalKeyboardKey.keyY || (key == LogicalKeyboardKey.keyZ && shift)) {
-        widget.page.redo();
+        page.redo();
       } else {
         return KeyEventResult.ignored;
       }
@@ -355,53 +377,80 @@ class _ParaFieldState extends State<ParaField> {
     if ((key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) && !shift) {
       final start = sel.isValid ? sel.start : c.text.length;
       final end = sel.isValid ? sel.end : c.text.length;
-      widget.page.onSplit(widget.paraRef, start, end);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.backspace && sel.isCollapsed && sel.baseOffset == 0) {
-      widget.page.onBackspaceAtStart(widget.paraRef);
+      page.onSplit(_ref, start, end);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.tab) {
-      widget.page.onIndent(widget.paraRef, shift ? -1 : 1);
+      page.onIndent(_ref, shift ? -1 : 1);
       return KeyEventResult.handled;
-    }
-    if (!shift && (key == LogicalKeyboardKey.pageUp || key == LogicalKeyboardKey.pageDown)) {
-      final p = caretPoint();
-      if (p != null) {
-        widget.page.onPage(key == LogicalKeyboardKey.pageDown, p);
-        return KeyEventResult.handled;
-      }
-    }
-    final atStart = sel.isCollapsed && sel.baseOffset == 0;
-    final atEnd = sel.isCollapsed && sel.baseOffset == c.text.length;
-    if (!shift && atStart && key == LogicalKeyboardKey.arrowLeft) {
-      widget.page.onNavigate(widget.paraRef, false);
-      return KeyEventResult.handled;
-    }
-    if (!shift && atEnd && key == LogicalKeyboardKey.arrowRight) {
-      widget.page.onNavigate(widget.paraRef, true);
-      return KeyEventResult.handled;
-    }
-    // Up on the first line / Down on the last line continues in the
-    // neighbouring paragraph at the same horizontal position.
-    if (!shift && sel.isCollapsed && (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown)) {
-      final down = key == LogicalKeyboardKey.arrowDown;
-      final p = caretPoint();
-      if (box != null && p != null) {
-        final line = box.getLineAtOffset(sel.extent);
-        final firstLine = line.start <= 0;
-        final lastLine = line.end >= c.text.length;
-        if (down ? lastLine : firstLine) {
-          widget.page.onNavigateVertical(widget.paraRef, down, p.dx);
-          return KeyEventResult.handled;
-        }
-      } else if (down ? atEnd : atStart) {
-        widget.page.onNavigate(widget.paraRef, down);
-        return KeyEventResult.handled;
-      }
     }
     return KeyEventResult.ignored;
+  }
+
+  /// The text field's editing actions, which would stop at the edges of
+  /// this paragraph.
+  late final Map<Type, Action<Intent>> _actions = () {
+    final page = widget.page;
+    DocAction<T> move<T extends DirectionalCaretMovementIntent>(bool Function(bool forward, {required bool extend}) f) =>
+        DocAction<T>((i) => f(i.forward, extend: !i.collapseSelection));
+    DocAction<T> delete<T extends DirectionalTextEditingIntent>() => DocAction<T>((i) => page.onDelete(i.forward));
+    return <Type, Action<Intent>>{
+      ExtendSelectionByCharacterIntent: move<ExtendSelectionByCharacterIntent>(page.moveByCharacter),
+      ExtendSelectionToNextWordBoundaryIntent: move<ExtendSelectionToNextWordBoundaryIntent>(page.moveByWord),
+      ExtendSelectionToNextWordBoundaryOrCaretLocationIntent:
+          move<ExtendSelectionToNextWordBoundaryOrCaretLocationIntent>(page.moveByWord),
+      ExtendSelectionToLineBreakIntent: move<ExtendSelectionToLineBreakIntent>(page.moveToLineEdge),
+      ExpandSelectionToLineBreakIntent: move<ExpandSelectionToLineBreakIntent>(page.moveToLineEdge),
+      ExtendSelectionVerticallyToAdjacentLineIntent:
+          move<ExtendSelectionVerticallyToAdjacentLineIntent>(page.moveByLine),
+      ExtendSelectionVerticallyToAdjacentPageIntent:
+          move<ExtendSelectionVerticallyToAdjacentPageIntent>(page.moveByPage),
+      ExtendSelectionToNextParagraphBoundaryIntent:
+          move<ExtendSelectionToNextParagraphBoundaryIntent>(page.moveByParagraph),
+      ExtendSelectionToNextParagraphBoundaryOrCaretLocationIntent:
+          move<ExtendSelectionToNextParagraphBoundaryOrCaretLocationIntent>(page.moveByParagraph),
+      ExtendSelectionToDocumentBoundaryIntent: move<ExtendSelectionToDocumentBoundaryIntent>(page.moveToEdge),
+      ExpandSelectionToDocumentBoundaryIntent: move<ExpandSelectionToDocumentBoundaryIntent>(page.moveToEdge),
+      DeleteCharacterIntent: delete<DeleteCharacterIntent>(),
+      DeleteToNextWordBoundaryIntent: delete<DeleteToNextWordBoundaryIntent>(),
+      DeleteToLineBreakIntent: delete<DeleteToLineBreakIntent>(),
+      SelectAllTextIntent: DocAction<SelectAllTextIntent>((_) => page.selectAll()),
+      CopySelectionTextIntent: DocAction<CopySelectionTextIntent>((i) => page.copySelection(cut: i.collapseSelection)),
+      PasteTextIntent: DocAction<PasteTextIntent>((_) {
+        page.paste();
+        return true;
+      }),
+    };
+  }();
+
+  Widget _contextMenu(BuildContext context, EditableTextState state) {
+    final page = widget.page;
+    void selectAll() {
+      final at = state.contextMenuAnchors.primaryAnchor;
+      state.hideToolbar();
+      page.selectAll();
+      // With a finger there is no Ctrl+C: offer what to do next.
+      if (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS) {
+        page.showRangeMenu(at);
+      }
+    }
+
+    final items = [
+      for (final item in state.contextMenuButtonItems.where((i) => i.type != ContextMenuButtonType.selectAll))
+        switch (item.type) {
+          ContextMenuButtonType.cut || ContextMenuButtonType.copy => item.copyWith(onPressed: () {
+              state.hideToolbar();
+              page.copySelection(cut: item.type == ContextMenuButtonType.cut);
+            }),
+          ContextMenuButtonType.paste => item.copyWith(onPressed: () {
+              state.hideToolbar();
+              page.paste();
+            }),
+          _ => item,
+        },
+      ContextMenuButtonItem(type: ContextMenuButtonType.selectAll, onPressed: selectAll),
+    ];
+    return AdaptiveTextSelectionToolbar.buttonItems(anchors: state.contextMenuAnchors, buttonItems: items);
   }
 
   TextStyle _style(ThemeData theme) => paraTextStyle(widget.kind, widget.level, widget.scale);
@@ -418,24 +467,49 @@ class _ParaFieldState extends State<ParaField> {
       fontFamilyFallback: docFallback,
     );
     final isHeading = widget.kind == 'heading' || widget.kind == 'title';
-    Widget field = Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      onKeyEvent: _onKey,
-      child: TextField(
-        controller: widget.controller,
-        focusNode: widget.focusNode,
-        maxLines: null,
-        keyboardType: TextInputType.multiline,
-        inputFormatters: [_translit],
-        // Phonetic typing needs the raw letters, not autocorrected words.
-        autocorrect: !TranslitSettings.instance.enabled,
-        enableSuggestions: !TranslitSettings.instance.enabled,
-        textAlign: _textAlign,
-        style: style,
-        decoration: const InputDecoration.collapsed(hintText: null),
-        onChanged: _onChanged,
-        contextMenuBuilder: (context, state) => AdaptiveTextSelectionToolbar.editableText(editableTextState: state),
+    // The page's selection is painted here instead of the text field's own,
+    // so it looks the same within and across paragraphs.
+    final selection = DefaultSelectionStyle.of(context).selectionColor ?? theme.colorScheme.primary.withValues(alpha: 0.4);
+    Widget field = KeyedSubtree(
+      key: _fieldKey,
+      child: CustomPaint(
+        key: _paintKey,
+        painter: SelectionPainter(
+          page: widget.page,
+          controller: widget.controller,
+          paraRef: widget.paraRef,
+          box: () => _paintKey.currentContext?.findRenderObject() as RenderBox?,
+          editable: () => widget.page.editableOf(widget.paraRef)?.renderEditable,
+          color: selection,
+        ),
+        child: DefaultSelectionStyle.merge(
+          selectionColor: Colors.transparent,
+          child: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: _onKey,
+            child: Actions(
+              actions: _actions,
+              child: TextField(
+                controller: widget.controller,
+                focusNode: widget.focusNode,
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                inputFormatters: [_typeOver, _translit],
+                // Phonetic typing needs the raw letters, not autocorrected words.
+                autocorrect: !TranslitSettings.instance.enabled,
+                enableSuggestions: !TranslitSettings.instance.enabled,
+                textAlign: _textAlign,
+                style: style,
+                decoration: const InputDecoration.collapsed(hintText: null),
+                showCursor: _hideCaret ? false : null,
+                onTap: widget.page.clearRange,
+                onChanged: _onChanged,
+                contextMenuBuilder: _contextMenu,
+              ),
+            ),
+          ),
+        ),
       ),
     );
     final indent = 18.0 * widget.scale * (widget.level + 1);
@@ -473,7 +547,7 @@ class _ParaFieldState extends State<ParaField> {
         top: (isHeading ? 10 : 0) * widget.scale + widget.spaceBefore * widget.scale,
         bottom: (widget.kind == 'code' ? 0 : (isHeading ? 4 : 5)) * widget.scale,
       ),
-      child: field,
+      child: MouseSelect(page: widget.page, paraRef: widget.paraRef, child: field),
     );
   }
 }

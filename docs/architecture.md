@@ -230,9 +230,18 @@ C ABI carrying JSON.
   isolate. The registry is process-wide, so isolates share documents.
 - **Writer**: each paragraph is a `TextField` whose controller paints the
   attributed runs (`buildTextSpan`). Keystrokes call `writer.set_text`; the
-  core computes the minimal edit and keeps the formatting around it. Enter,
-  Backspace at the start, Tab and arrow keys at the edges are intercepted to
-  split or merge paragraphs, indent, and move between paragraphs.
+  core computes the minimal edit and keeps the formatting around it. The
+  caret and selection belong to the page (`WriterPageState`, with helpers in
+  `doc_selection.dart`), because a text field cannot select beyond itself. A
+  selection across paragraphs is a `DocRange`; each paragraph paints its part
+  (the fields' own highlight is off) and the field at its end has the focus.
+  Each platform's editing shortcuts reach the page by overriding the
+  `EditableText` actions (`DocAction`), and a recognizer takes mouse presses
+  before the fields do. Text typed over such a selection goes through
+  `TypeOverFormatter`: the focused field moves to the paragraph that is left,
+  so an input method can go on composing. Edits of a selection are single
+  undo steps in the core (`document/range.rs`), which also keeps copied
+  content with its formatting; the system clipboard only holds its text.
 - **Calc**: a `CustomPainter` draws only the visible window of the 1,048,576
   × 1024 grid, fetched with `calc.view`. It supports text overflow into empty
   neighbours, `###` for numbers that don't fit, resizable columns, keyboard

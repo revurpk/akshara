@@ -745,3 +745,254 @@ fn docx_numbered_lists_restart_like_in_the_editor() {
     let back = load_docx(&bytes, &Limits::default()).expect("load");
     assert_eq!(back.blocks(), doc.blocks());
 }
+
+// ---- selections across paragraphs ----------------------------------------------
+
+fn top(block: usize, at: usize) -> Pos {
+    Pos::new(ParaRef::top(block), at)
+}
+
+fn cell(block: usize, row: usize, col: usize, para: usize, at: usize) -> Pos {
+    Pos::new(ParaRef::in_cell(block, row, col, para), at)
+}
+
+fn lines(texts: &[&str]) -> Document {
+    Document::from_blocks(texts.iter().map(|t| Block::Paragraph(Paragraph::plain(*t))).collect())
+}
+
+/// "before", a 2 × 2 table of a, b, c, d, then "after".
+fn with_table() -> Document {
+    let mut t = Table::new(2, 2);
+    for (i, text) in ["a", "b", "c", "d"].iter().enumerate() {
+        t.rows[i / 2][i % 2] = vec![Paragraph::plain(*text)];
+    }
+    let p = |t: &str| Block::Paragraph(Paragraph::plain(t));
+    Document::from_blocks(vec![p("before"), Block::Table(t), p("after")])
+}
+
+#[test]
+fn replacing_a_range_joins_paragraphs_in_one_undo_step() {
+    let mut doc = lines(&["first", "second", "third"]);
+    doc.insert_block(1, Block::PageBreak).expect("break");
+    let before = doc.blocks().to_vec();
+    assert_eq!(doc.replace_range(top(0, 2), top(3, 3), "").expect("delete"), top(0, 2));
+    assert_eq!(doc.plain_text(), "fird");
+    // Typing over the selection is undone together with the deletion.
+    doc.set_text(P0, "fiXrd").expect("type");
+    doc.set_text(P0, "fiXYrd").expect("type");
+    assert!(doc.undo());
+    assert_eq!(doc.blocks(), before);
+}
+
+#[test]
+fn pasted_lines_become_paragraphs() {
+    let mut doc = lines(&["hello world"]);
+    doc.apply_attrs(P0, 0, 11, &bold()).expect("bold");
+    doc.set_kind(P0, ParaKind::Heading { level: 1 }).expect("kind");
+    let end = doc.replace_range(top(0, 5), top(0, 6), "\r\none\rಕ😀").expect("paste");
+    assert_eq!(doc.plain_text(), "hello\none\nಕ😀world");
+    assert_eq!(end, top(2, 3));
+    assert_eq!(doc.paragraph(ParaRef::top(1)).expect("p").kind, ParaKind::Normal);
+    assert!(doc.paragraph(ParaRef::top(2)).expect("p").runs.iter().all(|r| r.attrs.bold));
+    assert!(doc.undo());
+    assert_eq!(doc.plain_text(), "hello world");
+}
+
+#[test]
+fn deleting_around_tables() {
+    // Fully covered from outside: the table goes.
+    let mut doc = with_table();
+    doc.replace_range(top(0, 3), top(2, 2), "").expect("delete");
+    assert_eq!(doc.plain_text(), "befter");
+    // From inside the table: only the text goes, the cells stay.
+    let mut doc = with_table();
+    assert_eq!(doc.replace_range(cell(1, 0, 1, 0, 0), top(2, 2), "").expect("delete"), cell(1, 0, 1, 0, 0));
+    assert_eq!(doc.plain_text(), "before\na\t\n\t\nter");
+    // Into the table.
+    let mut doc = with_table();
+    doc.replace_range(top(0, 3), cell(1, 0, 1, 0, 1), "").expect("delete");
+    assert_eq!(doc.plain_text(), "bef\n\t\nc\td\nafter");
+    // Between cells.
+    let mut doc = with_table();
+    doc.replace_range(cell(1, 0, 0, 0, 1), cell(1, 1, 0, 0, 1), "x\ny").expect("replace");
+    assert_eq!(doc.paragraph(ParaRef::in_cell(1, 0, 0, 1)).expect("p").text(), "y");
+    assert_eq!(doc.plain_text(), "before\nax y\t\n\td\nafter");
+    // A table at the start of the selection goes when all of it is selected.
+    let mut doc = with_table();
+    assert_eq!(doc.replace_range(cell(1, 0, 0, 0, 0), top(2, 2), "").expect("delete"), top(1, 0));
+    assert_eq!(doc.plain_text(), "before\nter");
+}
+
+#[test]
+fn replacing_the_body_keeps_the_header() {
+    let mut doc = with_table();
+    doc.set_header(true).expect("header");
+    doc.insert_block(0, Block::PageBreak).expect("break");
+    assert_eq!(doc.replace_body("").expect("clear"), top(0, 0));
+    assert_eq!(doc.blocks(), [Block::Paragraph(Paragraph::plain(""))]);
+    assert_eq!(doc.header().len(), 1);
+    assert!(doc.undo());
+    assert_eq!(doc.blocks().len(), 4);
+}
+
+#[test]
+fn copying_and_formatting_a_range() {
+    let mut doc = with_table();
+    assert_eq!(doc.range_text(top(0, 3), top(2, 2)).expect("text"), "ore\na\tb\nc\td\naf");
+    let f = RangeFormat { attrs: Some(bold()), align: Some(Align::Center), ..Default::default() };
+    doc.format_range(top(0, 3), top(2, 0), &f).expect("format");
+    assert_eq!(runs(&doc, P0), [("bef".into(), false), ("ore".into(), true)]);
+    assert_eq!(runs(&doc, ParaRef::in_cell(1, 1, 1, 0)), [("d".into(), true)]);
+    // Only the start of the last paragraph was reached: it stays as it was.
+    assert_eq!(doc.paragraph(ParaRef::top(2)).expect("p").align, Align::Left);
+    assert!(doc.undo());
+    assert_eq!(runs(&doc, P0), [("before".into(), false)]);
+    doc.replace_parts(&[(P0, 0, 3, "X".into()), (ParaRef::top(2), 0, 5, "Y".into())]).expect("parts");
+    assert_eq!(doc.plain_text(), "Xore\na\tb\nc\td\nY");
+    assert!(doc.undo());
+    assert_eq!(doc.blocks(), with_table().blocks());
+}
+
+#[test]
+fn bad_ranges_are_rejected() {
+    let mut doc = lines(&["ab", "c😀"]);
+    doc.set_header(true).expect("header");
+    for (from, to) in [
+        (top(1, 0), top(0, 0)),
+        (top(0, 1), top(0, 0)),
+        (top(0, 3), top(1, 0)),
+        (top(0, 0), top(1, 2)), // inside a surrogate pair
+        (top(0, 0), top(9, 0)),
+        (Pos::new(ParaRef::header(0), 0), top(0, 0)),
+        (top(0, 0), top(1, usize::MAX)),
+    ] {
+        assert!(doc.replace_range(from, to, "x").is_err(), "{from:?} {to:?}");
+    }
+    assert_eq!(doc.plain_text(), "ab\nc😀");
+}
+
+#[test]
+fn replacing_nothing_does_not_join_the_previous_undo_step() {
+    let mut doc = lines(&["a"]);
+    doc.set_text(P0, "ab").expect("type");
+    doc.replace_range(top(0, 2), top(0, 2), "").expect("nothing");
+    doc.set_text(P0, "abc").expect("type");
+    assert!(doc.undo());
+    assert_eq!(doc.plain_text(), "ab");
+    assert!(doc.replace_parts(&[(P0, usize::MAX, usize::MAX, "x".into())]).is_err());
+}
+
+/// Heading, bullet with bold text, table, page break, drawing, quotation.
+fn styled() -> Document {
+    let p = |kind, t: &str| Block::Paragraph(Paragraph::with_kind(kind, t));
+    let Block::Table(mut table) = with_table().blocks()[1].clone() else { panic!("table") };
+    table.rows[0][0][0].align = Align::Right;
+    let mut doc = Document::from_blocks(vec![
+        p(ParaKind::Heading { level: 1 }, "Heading"),
+        p(ParaKind::Bullet { level: 1 }, "some bold text"),
+        Block::Table(table),
+        Block::PageBreak,
+        p(ParaKind::Quote, "quotation"),
+        p(ParaKind::Normal, "end"),
+    ]);
+    doc.apply_attrs(ParaRef::top(1), 5, 9, &bold()).expect("bold");
+    doc.set_align(ParaRef::top(0), Align::Center).expect("align");
+    doc
+}
+
+#[test]
+fn cutting_and_pasting_back_restores_everything() {
+    let ends = [
+        (top(0, 0), top(5, 3)),
+        (top(0, 0), top(1, 0)), // a whole heading line
+        (top(0, 0), top(4, 4)),
+        (top(0, 3), top(1, 7)), // inside the bold word
+        (top(0, 7), top(4, 1)),
+        (top(1, 6), top(1, 8)),
+        (top(1, 14), top(5, 1)),
+        (cell(2, 0, 0, 0, 0), top(4, 2)),
+        (top(1, 2), cell(2, 1, 1, 0, 1)),
+    ];
+    for (from, to) in ends {
+        let mut doc = styled();
+        let copied = doc.copy_range(from, to).expect("copy");
+        let at = doc.replace_range(from, to, "").expect("cut");
+        // A table that ends the selection leaves nothing to paste into but
+        // the paragraph before, so an empty paragraph follows it.
+        let extra = usize::from(to.para.cell.is_some());
+        doc.replace_range(at, at, &copied).expect("paste");
+        let mut blocks = doc.blocks().to_vec();
+        if extra == 1 {
+            assert_eq!(blocks.remove(3), Block::Paragraph(Paragraph::with_kind(ParaKind::Bullet { level: 1 }, "")));
+        }
+        assert_eq!(blocks, styled().blocks(), "{from:?} {to:?}");
+    }
+}
+
+#[test]
+fn deleting_a_heading_leaves_the_next_paragraph_its_style() {
+    let mut doc = styled();
+    doc.replace_range(top(0, 0), top(1, 5), "").expect("delete");
+    let p = doc.paragraph(P0).expect("p");
+    assert_eq!((p.kind, p.align), (ParaKind::Bullet { level: 1 }, Align::Left));
+}
+
+#[test]
+fn pasting_formatted_content_elsewhere() {
+    let src = styled();
+    // Part of a paragraph: the target keeps its style, the words theirs.
+    let mut doc = lines(&["xy"]);
+    let words = src.copy_range(top(1, 5), top(1, 9)).expect("copy");
+    assert_eq!(doc.replace_range(top(0, 1), top(0, 1), &words).expect("paste"), top(0, 5));
+    assert_eq!(runs(&doc, P0), [("x".into(), false), ("bold".into(), true), ("y".into(), false)]);
+    assert_eq!(doc.paragraph(P0).expect("p").kind, ParaKind::Normal);
+    // A whole paragraph brings its style to an empty one.
+    let mut doc = Document::new();
+    doc.replace_range(top(0, 0), top(0, 0), &src.copy_range(top(0, 0), top(0, 7)).expect("copy")).expect("paste");
+    assert_eq!(doc.paragraph(P0).expect("p").kind, ParaKind::Heading { level: 1 });
+    // A heading line before other text does not change that text.
+    let mut doc = lines(&["text"]);
+    doc.replace_range(top(0, 0), top(0, 0), &src.copy_range(top(0, 0), top(1, 0)).expect("copy")).expect("paste");
+    assert_eq!(doc.plain_text(), "Heading\ntext");
+    assert_eq!(doc.paragraph(ParaRef::top(1)).expect("p").kind, ParaKind::Normal);
+    // Likewise when only the paragraph end before a list item was copied.
+    let mut doc = lines(&["text"]);
+    doc.replace_range(top(0, 2), top(0, 2), &src.copy_range(top(0, 7), top(1, 0)).expect("copy")).expect("paste");
+    assert_eq!(doc.plain_text(), "te\nxt");
+    assert_eq!(doc.paragraph(ParaRef::top(1)).expect("p").kind, ParaKind::Normal);
+    let mut doc = lines(&["Heading", "text"]);
+    // Everything, over everything; one undo step.
+    doc.replace_body(&src.copy_body()).expect("paste");
+    assert_eq!(doc.blocks(), src.blocks());
+    assert!(doc.undo());
+    assert_eq!(doc.plain_text(), "Heading\ntext");
+    // Table cells, headers and footers take the paragraphs only.
+    let mut doc = with_table();
+    let at = doc.replace_range(cell(1, 0, 0, 0, 1), cell(1, 0, 0, 0, 1), &src.copy_body()).expect("paste");
+    assert_eq!(at, cell(1, 0, 0, 7, 3));
+    assert_eq!(doc.blocks().len(), 3);
+    doc.set_header(true).expect("header");
+    let head = Pos::new(ParaRef::header(0), 0);
+    doc.replace_range(head, head, &src.copy_body()).expect("paste");
+    assert_eq!(doc.header().len(), 8);
+}
+
+#[test]
+fn pasted_drawings_get_their_own_shape_ids() {
+    let mut doc = lines(&["a", "b"]);
+    let shape = || office_draw::Shape::new(office_draw::ShapeKind::Rect, 0.0, 0.0, 5.0, 5.0);
+    doc.insert_block(1, Block::Drawing(Canvas { shapes: vec![shape(), shape()], ..Canvas::new(100.0, 100.0) }))
+        .expect("drawing");
+    let copied = doc.copy_range(top(0, 0), top(2, 1)).expect("copy");
+    doc.replace_range(top(2, 1), top(2, 1), &copied).expect("paste");
+    let mut ids: Vec<u32> = doc
+        .blocks()
+        .iter()
+        .filter_map(|b| if let Block::Drawing(c) = b { Some(c) } else { None })
+        .flat_map(|c| c.shapes.iter().map(|s| s.id))
+        .collect();
+    assert_eq!(ids.len(), 4);
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 4);
+}

@@ -41,7 +41,10 @@ pub mod model;
 mod odt;
 pub mod pdf;
 
-pub use document::{Area, Document, Match, ParaRef, INDENT_STEP, MAX_BLOCKS, MAX_LABELS, MAX_PARAGRAPH_LEN, MAX_UNDO};
+pub use document::{
+    Area, Document, Fragment, Insert, Match, ParaRef, Pos, RangeFormat, INDENT_STEP, MAX_BLOCKS, MAX_LABELS,
+    MAX_PARAGRAPH_LEN, MAX_UNDO,
+};
 pub use model::{
     label_sheet, paper_size, sanitize_link, Align, AttrPatch, Block, Canvas, Diagram, Field, LabelSheet, Letterhead, PageSetup, PaperKind,
     PaperSize, ParaKind, Paragraph, Picture, Run, Stats, Table, TextAttrs, LABEL_SHEETS, PAPER_SIZES,

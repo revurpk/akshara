@@ -138,13 +138,19 @@ cursor back where it was.
 | Action | How |
 |---|---|
 | New paragraph / line break | Enter / Shift+Enter |
-| Move the cursor | arrow keys move through the whole document: Up and Down keep the column across paragraphs, Left and Right continue into the next paragraph |
+| Move the cursor | arrow keys move through the whole document: Up and Down keep the column across paragraphs and stay in a table's column, Left and Right continue into the next paragraph |
 | Line start / end | Home / End |
 | Screen up / down | Page Up / Page Down |
 | Document start / end | Ctrl+Home / Ctrl+End |
 | Previous / next paragraph | Ctrl+Up / Ctrl+Down |
 | Word left / right | Ctrl+Left / Ctrl+Right |
 | Place the cursor | click the text, or click the page beside, between or below lines to go to the nearest line |
+| Select | drag with the mouse (also from the margin, and past the window's edge to scroll), Shift+click, or Shift with any key that moves the cursor; double-click a word, triple-click a paragraph, and drag to go on by words or paragraphs |
+| Select everything | Ctrl+A (in a header or footer: all of that) |
+| Replace or delete a selection | type, paste, Enter, Backspace or Delete; pictures, page breaks and whole tables inside it go too, while a table it only starts or ends in keeps its cells |
+| Cut / copy / paste | Ctrl+X / Ctrl+C / Ctrl+V, or right-click. Formatting, tables and pictures are kept in and between Akshara documents; other programs get, and give, plain text, whose lines become paragraphs |
+| Paste without formatting | Ctrl+Shift+V |
+| Join with next paragraph | Delete at the end |
 | Join with previous paragraph | Backspace at the start (on a list item or quote, the first Backspace turns it back into body text) |
 | Bold / italic / underline | Ctrl+B / Ctrl+I / Ctrl+U, or the toolbar |
 | Superscript / subscript | Ctrl+Shift+P / Ctrl+Shift+B, or the toolbar |

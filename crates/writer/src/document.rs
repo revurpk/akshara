@@ -8,6 +8,9 @@ use crate::model::*;
 use office_odf::util::{byte_to_utf16, utf16_len, utf16_to_byte};
 use office_odf::{Metadata, OdfError, Result};
 
+mod range;
+pub use range::{Fragment, Insert, Pos, RangeFormat};
+
 /// Largest number of undo steps kept.
 pub const MAX_UNDO: usize = 200;
 /// Largest number of blocks a document may hold.
@@ -213,6 +216,42 @@ fn attrs_before(p: &Paragraph, at: usize) -> TextAttrs {
         }
     }
     current
+}
+
+fn check_link(patch: &AttrPatch) -> Result<()> {
+    match &patch.link {
+        Some(Some(link)) if sanitize_link(link).is_none() => Err(bad("only http, https and mailto links are allowed")),
+        _ => Ok(()),
+    }
+}
+
+fn patch_paragraph(p: &mut Paragraph, start: usize, end: usize, patch: &AttrPatch) -> Result<()> {
+    let first = split_runs_at(p, start)?;
+    let last = split_runs_at(p, end)?;
+    for run in &mut p.runs[first..last] {
+        run.attrs = patch.apply(&run.attrs);
+    }
+    if start == end && utf16_len(&p.text()) == 0 {
+        // Formatting an empty paragraph sets the style for new text.
+        if let Some(run) = p.runs.first_mut() {
+            run.attrs = patch.apply(&run.attrs);
+        }
+    }
+    p.normalize();
+    Ok(())
+}
+
+fn indent_paragraph(p: &mut Paragraph, delta: i32) {
+    let shift = |level: u8| i32::from(level).saturating_add(delta).clamp(0, 9) as u8;
+    match p.kind {
+        ParaKind::Bullet { level } => p.kind = ParaKind::Bullet { level: shift(level) },
+        ParaKind::Numbered { level } => p.kind = ParaKind::Numbered { level: shift(level) },
+        _ => {
+            // Snap to the step grid so odd imported indents line up.
+            let steps = (p.indent / INDENT_STEP).round() as i32 + delta.clamp(-100, 100);
+            p.indent = (steps.max(0) as f32 * INDENT_STEP).min(MAX_PARA_SPACING);
+        }
+    }
 }
 
 impl Document {
@@ -585,13 +624,18 @@ impl Document {
     /// Runs `f` on a copy of the content; commits and records undo on
     /// success, leaves the document untouched on error.
     fn edit(&mut self, kind: EditKind, f: impl FnOnce(&mut Content) -> Result<()>) -> Result<()> {
+        self.try_edit(kind, f).map(|_| ())
+    }
+
+    /// [`Document::edit`], returning whether anything changed.
+    fn try_edit(&mut self, kind: EditKind, f: impl FnOnce(&mut Content) -> Result<()>) -> Result<bool> {
         let mut c = self.c.clone();
         f(&mut c)?;
         if c.blocks.len() > MAX_BLOCKS || c.header.len() + c.footer.len() > MAX_AREA_PARAGRAPHS {
             return Err(OdfError::limit("document has too many blocks"));
         }
         if c == self.c {
-            return Ok(());
+            return Ok(false);
         }
         let coalesce = matches!(kind, EditKind::Typing(_) | EditKind::Canvas(_)) && kind == self.last_edit && !self.undo.is_empty();
         let before = std::mem::replace(&mut self.c, c);
@@ -604,7 +648,7 @@ impl Document {
         self.redo.clear();
         self.last_edit = kind;
         self.modified = true;
-        Ok(())
+        Ok(true)
     }
 
     /// Whether there is something to undo.
@@ -709,27 +753,8 @@ impl Document {
         if start > end {
             return Err(bad("range start after end"));
         }
-        if let Some(Some(link)) = &patch.link {
-            if sanitize_link(link).is_none() {
-                return Err(bad("only http, https and mailto links are allowed"));
-            }
-        }
-        self.edit(EditKind::Other, |c| {
-            let p = Self::paragraph_mut(c, r)?;
-            let first = split_runs_at(p, start)?;
-            let last = split_runs_at(p, end)?;
-            for run in &mut p.runs[first..last] {
-                run.attrs = patch.apply(&run.attrs);
-            }
-            if start == end && utf16_len(&p.text()) == 0 {
-                // Formatting an empty paragraph sets the style for new text.
-                if let Some(run) = p.runs.first_mut() {
-                    run.attrs = patch.apply(&run.attrs);
-                }
-            }
-            p.normalize();
-            Ok(())
-        })
+        check_link(patch)?;
+        self.edit(EditKind::Other, |c| patch_paragraph(Self::paragraph_mut(c, r)?, start, end, patch))
     }
 
     /// Splits a paragraph at `at` (Enter key). The new paragraph keeps the
@@ -855,17 +880,7 @@ impl Document {
     /// of [`INDENT_STEP`] points.
     pub fn indent(&mut self, r: ParaRef, delta: i32) -> Result<()> {
         self.edit(EditKind::Other, |c| {
-            let p = Self::paragraph_mut(c, r)?;
-            let shift = |level: u8| (i32::from(level) + delta).clamp(0, 9) as u8;
-            match p.kind {
-                ParaKind::Bullet { level } => p.kind = ParaKind::Bullet { level: shift(level) },
-                ParaKind::Numbered { level } => p.kind = ParaKind::Numbered { level: shift(level) },
-                _ => {
-                    // Snap to the step grid so odd imported indents line up.
-                    let steps = (p.indent / INDENT_STEP).round() as i32 + delta.clamp(-100, 100);
-                    p.indent = (steps.max(0) as f32 * INDENT_STEP).min(MAX_PARA_SPACING);
-                }
-            }
+            indent_paragraph(Self::paragraph_mut(c, r)?, delta);
             Ok(())
         })
     }

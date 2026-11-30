@@ -769,3 +769,44 @@ fn unsigned_releases_are_refused() {
         assert_eq!(err_kind(json!({"op": "release.check_file", "notes": notes, "path": temp("x")})), "invalid");
     }
 }
+
+#[test]
+fn writer_ranges() {
+    let doc = ok(json!({"op": "new_markdown", "text": "one\n\ntwo\n\nthree"}))["doc"].as_u64().expect("doc");
+    let (from, to) = (json!({"para": {"block": 0}, "at": 1}), json!({"para": {"block": 2}, "at": 2}));
+    let text = ok(json!({"op": "writer.copy", "doc": doc, "from": from, "to": to}));
+    assert_eq!(text, json!("ne\ntwo\nth"));
+    ok(json!({"op": "writer.format_range", "doc": doc, "from": from, "to": to,
+        "patch": {"bold": true}, "kind": {"kind": "bullet", "level": 0}, "align": "center", "delta": 1}));
+    let got = ok(json!({"op": "writer.get", "doc": doc}));
+    assert_eq!(got["blocks"][2]["kind"], "bullet");
+    assert_eq!(got["blocks"][2]["level"], 1);
+    assert_eq!(got["blocks"][0]["runs"][1]["bold"], true);
+    ok(json!({"op": "writer.replace_parts", "doc": doc,
+        "parts": [{"para": {"block": 1}, "start": 0, "end": 3, "text": "2"}]}));
+    let end = ok(json!({"op": "writer.replace_range", "doc": doc, "from": from, "to": to, "text": "X\nY"}));
+    assert_eq!(end, json!({"para": {"block": 1}, "at": 1}));
+    let back = json!({"op": "writer.replace_range", "doc": doc, "from": to, "to": from, "text": ""});
+    assert_eq!(err_kind(back), "invalid");
+    let end = ok(json!({"op": "writer.replace_range", "doc": doc, "all": true, "text": ""}));
+    assert_eq!(end, json!({"para": {"block": 0}, "at": 0}));
+
+    // Formatted into another document (with Windows line breaks), plain
+    // when the clipboard holds something else.
+    let md = "# Head\n\n- **bold** item";
+    let src = ok(json!({"op": "new_markdown", "text": md}))["doc"].as_u64().expect("doc");
+    let (from, to) = (json!({"para": {"block": 0}, "at": 0}), json!({"para": {"block": 1}, "at": 9}));
+    let text = ok(json!({"op": "writer.copy", "doc": src, "from": from, "to": to, "all": true}));
+    assert_eq!(text, json!("Head\nbold item"));
+    ok(json!({"op": "close", "doc": src}));
+    ok(json!({"op": "writer.paste", "doc": doc, "from": from, "to": from, "text": "Head\r\nbold item"}));
+    let got = ok(json!({"op": "writer.get", "doc": doc}));
+    assert_eq!(got["blocks"][0]["kind"], "heading");
+    assert_eq!(got["blocks"][1]["kind"], "bullet");
+    assert_eq!(got["blocks"][1]["runs"][0]["bold"], true);
+    ok(json!({"op": "writer.paste", "doc": doc, "all": true, "text": "other"}));
+    let got = ok(json!({"op": "writer.get", "doc": doc}));
+    assert_eq!(got["blocks"][0]["kind"], "normal");
+    assert_eq!(got["blocks"][0]["runs"][0]["text"], "other");
+    ok(json!({"op": "close", "doc": doc}));
+}

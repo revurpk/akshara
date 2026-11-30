@@ -2,10 +2,13 @@
 //
 // The document model lives in Rust. Each paragraph is shown as its own
 // multi-line text field whose controller paints the attributed runs; every
-// edit is sent to the core, which owns undo/redo and file I/O.
+// edit is sent to the core, which owns undo/redo and file I/O. The caret and
+// the selection belong to the page, not to the fields (doc_selection.dart).
 
+import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,6 +24,7 @@ import '../core/translit.dart';
 import '../draw/mermaid_dialog.dart';
 import '../draw/shape_editor.dart';
 import '../draw/shape_paint.dart';
+import 'doc_selection.dart';
 import 'page_dialogs.dart';
 import '../core/print_preview.dart';
 import 'page_view.dart';
@@ -29,7 +33,7 @@ import 'print_job.dart';
 
 /// Address of a paragraph (top-level block, inside a table cell, or in the
 /// page header / footer).
-class ParaRef {
+class ParaRef implements Comparable<ParaRef> {
   const ParaRef(this.block, [this.cell, this.area = 'body']);
 
   const ParaRef.header(this.block)
@@ -52,6 +56,19 @@ class ParaRef {
       ParaRef(j['block'] as int, (j['cell'] as List?)?.cast<int>(), j['area'] as String? ?? 'body');
 
   String get key => !isBody ? '$area:$block' : (cell == null ? '$block' : '$block:${cell!.join(':')}');
+
+  /// Reading order: header, body, footer.
+  @override
+  int compareTo(ParaRef other) {
+    const areas = ['header', 'body', 'footer'];
+    var c = areas.indexOf(area).compareTo(areas.indexOf(other.area));
+    if (c == 0) c = block.compareTo(other.block);
+    final a = cell, b = other.cell;
+    for (var i = 0; c == 0 && a != null && b != null && i < 3; i++) {
+      c = a[i].compareTo(b[i]);
+    }
+    return c;
+  }
 
   @override
   bool operator ==(Object other) => other is ParaRef && other.key == key;
@@ -95,6 +112,29 @@ class WriterPageState extends State<WriterPage> {
   final Map<String, ParaController> _controllers = {};
   final Map<String, FocusNode> _focus = {};
   ParaRef _current = const ParaRef(0);
+
+  /// The selection when it spans paragraphs (and any selection while the
+  /// mouse is dragging). Otherwise the selection of the current paragraph's
+  /// field counts; see [_selected].
+  final ValueNotifier<DocRange?> range = ValueNotifier(null);
+
+  /// Above zero while the page itself changes the fields' selections.
+  int _syncing = 0;
+
+  /// The column (global x) that Up and Down keep, valid for [_goalAt].
+  double _goalX = 0;
+  DocPos? _goalAt;
+
+  /// The word or paragraph (or just the place) a mouse selection began with.
+  DocRange? _dragFrom;
+  int _clicks = 0;
+  Duration _clickTime = Duration.zero;
+  Offset _clickPoint = Offset.zero;
+  Offset _dragPoint = Offset.zero;
+  bool _dragging = false;
+  Timer? _dragScroll;
+  ParaRef? _lastHit;
+  final _viewportKey = GlobalKey();
   double _zoom = 1.0;
   bool _showFind = false;
   bool _showChat = false;
@@ -160,6 +200,7 @@ class WriterPageState extends State<WriterPage> {
 
   @override
   void dispose() {
+    _dragScroll?.cancel();
     for (final c in _controllers.values) {
       c.dispose();
     }
@@ -169,6 +210,7 @@ class WriterPageState extends State<WriterPage> {
     _findText.dispose();
     _replaceText.dispose();
     _scroll.dispose();
+    range.dispose();
     _frameFocus.dispose();
     for (final c in _canvases.values) {
       c.dispose();
@@ -191,9 +233,13 @@ class WriterPageState extends State<WriterPage> {
   }
 
   /// Reloads the whole document from the core (after structural changes).
-  void _reload({ParaRef? focus, int? offset}) {
+  /// The selection across paragraphs is dropped unless [keepRange] says that
+  /// the paragraphs are still the same.
+  void _reload({ParaRef? focus, int? offset, bool keepRange = false}) {
     final got = _call('writer.get') as Map<String, dynamic>?;
     if (got == null) return;
+    if (!keepRange) _dropRange();
+    _syncing++;
     setState(() {
       _blocks = got['blocks'] as List<dynamic>;
       _header = got['header'] as List<dynamic>? ?? [];
@@ -203,7 +249,11 @@ class WriterPageState extends State<WriterPage> {
       final live = <String>{};
       void sync(ParaRef ref, Map<String, dynamic> para) {
         live.add(ref.key);
-        final c = _controllers.putIfAbsent(ref.key, () => ParaController());
+        final c = _controllers.putIfAbsent(ref.key, () {
+          final c = ParaController(ref);
+          return c..addListener(() => _onFieldChanged(c));
+        });
+        c.ref = ref;
         c.setParagraph(para);
         _focus.putIfAbsent(ref.key, () => FocusNode(debugLabel: 'para ${ref.key}'));
       }
@@ -247,6 +297,7 @@ class WriterPageState extends State<WriterPage> {
         }
       }
     });
+    _syncing--;
     widget.doc.refresh();
     if (focus != null) _focusPara(focus, offset ?? 0);
   }
@@ -296,15 +347,10 @@ class WriterPageState extends State<WriterPage> {
     }
   }
 
+  /// Puts the caret in a paragraph once the next frame has shown it.
   void _focusPara(ParaRef ref, int offset) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final c = _controllers[ref.key];
-      final f = _focus[ref.key];
-      if (c == null || f == null) return;
-      final o = offset.clamp(0, c.text.length);
-      c.selection = TextSelection.collapsed(offset: o);
-      f.requestFocus();
-      setState(() => _current = ref);
+      if (mounted) _moveCaret(DocPos(ref, offset));
     });
     // Run the callback promptly even when nothing else is drawing.
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -318,6 +364,10 @@ class WriterPageState extends State<WriterPage> {
   }
 
   void onSplit(ParaRef ref, int start, int end) {
+    if (range.value != null) {
+      _replaceSelection('\n');
+      return;
+    }
     if (end > start) {
       _call('writer.replace', {'para': ref.toJson(), 'start': start, 'end': end, 'text': ''});
     }
@@ -343,6 +393,10 @@ class WriterPageState extends State<WriterPage> {
   }
 
   void onIndent(ParaRef ref, int delta) {
+    if (range.value != null) {
+      _format({'delta': delta});
+      return;
+    }
     final kind = _paraJson(ref)?['kind'] as String? ?? 'normal';
     if (kind == 'bullet' || kind == 'numbered') {
       final sel = _controllers[ref.key]?.selection.baseOffset ?? 0;
@@ -361,12 +415,7 @@ class WriterPageState extends State<WriterPage> {
 
   /// Toolbar indent buttons: list level for list items, left indent for
   /// other paragraphs (Tab in body text still types a tab).
-  void _indentButton(int delta) {
-    final ref = _current;
-    final sel = _selection().$1;
-    _call('writer.indent', {'para': ref.toJson(), 'delta': delta});
-    _reload(focus: ref, offset: sel);
-  }
+  void _indentButton(int delta) => _format({'delta': delta});
 
   void _moveToCell(ParaRef ref, int delta) {
     final block = _blocks[ref.block] as Map<String, dynamic>;
@@ -383,111 +432,604 @@ class WriterPageState extends State<WriterPage> {
     _focusPara(ParaRef(ref.block, [index ~/ cols, index % cols, 0]), 0);
   }
 
-  // ---- caret movement between paragraphs -----------------------------------------
+  // ---- caret and selection ---------------------------------------------------------
 
   /// The text field state of a paragraph (null if it is not on screen).
-  EditableTextState? _editable(ParaRef ref) => _focus[ref.key]?.context?.findAncestorStateOfType<EditableTextState>();
+  EditableTextState? editableOf(ParaRef ref) =>
+      _focus[ref.key]?.context?.findAncestorStateOfType<EditableTextState>();
+
+  /// The laid-out text of a paragraph.
+  RenderEditable? _boxOf(ParaRef ref) {
+    final box = editableOf(ref)?.renderEditable;
+    return box != null && box.attached && box.hasSize ? box : null;
+  }
+
+  String _textOf(ParaRef ref) => _controllers[ref.key]?.text ?? '';
 
   /// Paragraphs of the body and of its tables, in reading order (no header
   /// or footer).
-  List<ParaRef> _bodyOrder() => _paragraphOrder().where((r) => r.isBody).toList();
+  List<ParaRef> _bodyOrder() => _orderIn('body');
 
-  /// Up / Down on the first / last line of a paragraph: continues on the
-  /// neighbouring paragraph's nearest line, at the same horizontal position
-  /// (global [x]), as in Word.
-  void onNavigateVertical(ParaRef ref, bool down, double x) {
-    final order = _paragraphOrder();
-    final i = order.indexOf(ref);
-    final j = down ? i + 1 : i - 1;
-    if (i < 0 || j < 0 || j >= order.length) return;
-    final target = order[j];
-    final box = _editable(target)?.renderEditable;
-    if (box == null || !box.hasSize) {
-      _focusPara(target, down ? 0 : (_controllers[target.key]?.text.length ?? 0));
-      return;
+  List<ParaRef> _orderIn(String area) => _paragraphOrder().where((r) => r.area == area).toList();
+
+  /// The selection, or the caret as a collapsed one.
+  DocRange _selected() {
+    final r = range.value;
+    if (r != null) return r;
+    final length = _textOf(_current).length;
+    final s = _controllers[_current.key]?.selection;
+    if (s == null || !s.isValid) {
+      final end = DocPos(_current, length);
+      return DocRange(end, end);
     }
-    final top = box.localToGlobal(Offset.zero).dy;
-    final half = box.preferredLineHeight / 2;
-    final y = down ? top + half : top + box.size.height - half;
-    _focusPara(target, box.getPositionForPoint(Offset(x, y)).offset);
+    return DocRange(
+      DocPos(_current, s.baseOffset.clamp(0, length)),
+      DocPos(_current, s.extentOffset.clamp(0, length), s.affinity),
+    );
+  }
+
+  /// The part of a paragraph to paint as selected, and whether the selection
+  /// goes on after the paragraph.
+  (int, int, bool)? selectedPart(ParaRef ref, int length) {
+    if (range.value == null && ref != _current) return null;
+    return _selected().partOf(ref, length);
+  }
+
+  /// The paragraphs [sel] touches, with the selected part of each.
+  Iterable<(ParaController, int, int)> _selectedParts(DocRange sel) sync* {
+    for (final ref in _paragraphOrder()) {
+      final c = _controllers[ref.key];
+      final part = c == null ? null : sel.partOf(ref, c.text.length);
+      if (part != null) yield (c!, part.$1, part.$2);
+    }
+  }
+
+  void _dropRange() {
+    _dragFrom = null;
+    _dragScroll?.cancel();
+    range.value = null;
+  }
+
+  /// Forgets a selection across paragraphs (the caret stays).
+  void clearRange() {
+    if (range.value != null) _dropRange();
+  }
+
+  /// A field's selection that changed on its own (a tap, the on-screen
+  /// keyboard) replaces the selection across paragraphs.
+  void _onFieldChanged(ParaController c) {
+    final now = c.selection, seen = c.seen;
+    c.seen = now;
+    if (_syncing == 0 && (now.baseOffset != seen.baseOffset || now.extentOffset != seen.extentOffset)) clearRange();
+  }
+
+  void _moveCaret(DocPos to) => _select(DocRange(to, to));
+
+  /// Selects [sel] and focuses the paragraph where it ends. That paragraph's
+  /// field holds the selection itself when it is all in there, and just a
+  /// caret otherwise. Select All leaves the focus (and the view) alone.
+  void _select(DocRange sel, {bool reveal = true}) {
+    var ref = sel.extent.para;
+    if (sel.all && _controllers.containsKey(_current.key)) ref = _current;
+    final c = _controllers[ref.key], f = _focus[ref.key];
+    if (c == null || f == null) return;
+    int clamp(int offset) => offset.clamp(0, c.text.length);
+    final inOne = !sel.all && sel.anchor.para == sel.extent.para;
+    _syncing++;
+    if (inOne) {
+      c.selection = TextSelection(
+        baseOffset: clamp(sel.anchor.offset),
+        extentOffset: clamp(sel.extent.offset),
+        affinity: sel.extent.affinity,
+      );
+    } else {
+      final at = ref == sel.extent.para ? sel.extent.offset : c.selection.extentOffset;
+      c.selection = TextSelection.collapsed(offset: clamp(at), affinity: sel.extent.affinity);
+    }
+    _syncing--;
+    range.value = inOne ? null : sel;
+    _setCurrent(ref);
+    if (!f.hasFocus) f.requestFocus();
+    if (reveal && !sel.all && _boxOf(ref) != null) editableOf(ref)!.bringIntoView(c.selection.extent);
+  }
+
+  /// Moves the caret to [to], or with [extend] the end of the selection.
+  bool _moveTo(DocPos to, {required bool extend}) {
+    _select(DocRange(extend ? _selected().anchor : to, to));
+    return true;
+  }
+
+  /// The paragraph before or after [ref]; with [inArea], not from the body
+  /// into the header or footer (a selection cannot cross there).
+  ParaRef? _neighbour(ParaRef ref, bool forward, {required bool inArea}) {
+    final order = inArea ? _orderIn(ref.area) : _paragraphOrder();
+    final i = order.indexOf(ref);
+    final j = forward ? i + 1 : i - 1;
+    return i < 0 || j < 0 || j >= order.length ? null : order[j];
+  }
+
+  /// Left / Right. Like the other moves, returns false to let the text
+  /// field do it when the move stays inside one paragraph.
+  bool moveByCharacter(bool forward, {required bool extend}) {
+    final sel = _selected();
+    if (!extend && !sel.isCollapsed) {
+      return range.value != null && _moveTo(forward ? sel.end : sel.start, extend: false);
+    }
+    return _step(sel.extent, forward, extend, (text, at) {
+      final chars = CharacterRange.at(text, at);
+      if (forward) {
+        chars.moveNext();
+        return chars.stringBeforeLength + chars.current.length;
+      }
+      chars.moveBack();
+      return chars.stringBeforeLength;
+    });
+  }
+
+  /// Ctrl+Left / Ctrl+Right (Option on Apple systems).
+  bool moveByWord(bool forward, {required bool extend}) {
+    final from = _selected().extent;
+    return _step(from, forward, extend, (text, at) {
+      final words = _boxOf(from.para)?.wordBoundaries.moveByWordBoundary;
+      return forward
+          ? words?.getTrailingTextBoundaryAt(at) ?? text.length
+          : words?.getLeadingTextBoundaryAt(at - 1) ?? 0;
+    });
+  }
+
+  bool _step(DocPos from, bool forward, bool extend, int Function(String text, int at) within) {
+    final text = _textOf(from.para);
+    if (forward ? from.offset >= text.length : from.offset <= 0) {
+      final next = _neighbour(from.para, forward, inArea: extend);
+      if (next != null) return _moveTo(DocPos(next, forward ? 0 : _textOf(next).length), extend: extend);
+      return range.value != null && _moveTo(from, extend: extend);
+    }
+    if (range.value == null) return false;
+    return _moveTo(DocPos(from.para, within(text, from.offset)), extend: extend);
+  }
+
+  /// Home / End.
+  bool moveToLineEdge(bool forward, {required bool extend}) {
+    if (range.value == null) return false;
+    final from = _selected().extent;
+    final line = _boxOf(from.para)?.getLineAtOffset(from.position);
+    if (line == null || !line.isValid) return _moveTo(from, extend: extend);
+    final to = forward
+        ? DocPos(from.para, line.extentOffset, TextAffinity.upstream)
+        : DocPos(from.para, line.baseOffset);
+    return _moveTo(to, extend: extend);
+  }
+
+  double _caretX(RenderEditable box, TextPosition p) => box.localToGlobal(box.getLocalRectForCaret(p).center).dx;
+
+  /// The position on the line of [p] that is nearest to the global [x].
+  DocPos _onLineOf(ParaRef ref, RenderEditable box, TextPosition p, double x) {
+    final y = box.localToGlobal(box.getLocalRectForCaret(p).center).dy;
+    return DocPos.at(ref, box.getPositionForPoint(Offset(x, y)));
+  }
+
+  /// Up / Down: the next line, in this or the neighbouring paragraph, at
+  /// the same horizontal position even after shorter lines, as in Word.
+  bool moveByLine(bool forward, {required bool extend}) {
+    final sel = _selected();
+    final from = extend ? sel.extent : (forward ? sel.end : sel.start);
+    final box = _boxOf(from.para);
+    if (box == null) return true;
+    final x = from == _goalAt ? _goalX : _caretX(box, from.position);
+    DocPos? to;
+    final lines = box.startVerticalCaretMovement(from.position);
+    if (forward ? lines.moveNext() : lines.movePrevious()) {
+      to = _onLineOf(from.para, box, lines.current, x);
+    } else {
+      final next = _lineNeighbour(from.para, forward, x, inArea: extend);
+      if (next != null) {
+        final edge = TextPosition(offset: forward ? 0 : _textOf(next).length);
+        final nextBox = _boxOf(next);
+        to = nextBox == null ? DocPos.at(next, edge) : _onLineOf(next, nextBox, edge, x);
+      }
+    }
+    // The first or last line: go to its start or end.
+    to ??= DocPos(from.para, forward ? _textOf(from.para).length : 0);
+    _moveTo(to, extend: extend);
+    _goalX = x;
+    _goalAt = _selected().extent;
+    return true;
+  }
+
+  /// The paragraph below or above [ref] on the page. Inside a table that is
+  /// the same column of the next row, and entering one, the column at [x].
+  ParaRef? _lineNeighbour(ParaRef ref, bool down, double x, {required bool inArea}) {
+    List<dynamic> rowsOf(int block) => (_blocks[block] as Map<String, dynamic>)['rows'] as List<dynamic>;
+    ParaRef inCell(int block, int row, int col) {
+      final paras = (rowsOf(block)[row] as List<dynamic>)[col] as List<dynamic>;
+      return ParaRef(block, [row, col, down ? 0 : paras.length - 1]);
+    }
+
+    final cell = ref.cell;
+    if (cell != null) {
+      final rows = rowsOf(ref.block);
+      final p = cell[2] + (down ? 1 : -1);
+      if (p >= 0 && p < ((rows[cell[0]] as List<dynamic>)[cell[1]] as List<dynamic>).length) {
+        return ParaRef(ref.block, [cell[0], cell[1], p]);
+      }
+      final row = cell[0] + (down ? 1 : -1);
+      if (row >= 0 && row < rows.length) return inCell(ref.block, row, cell[1]);
+    }
+    final order = inArea ? _orderIn(ref.area) : _paragraphOrder();
+    var j = order.indexOf(ref);
+    if (j < 0) return null;
+    do {
+      j += down ? 1 : -1;
+      if (j < 0 || j >= order.length) return null;
+    } while (cell != null && order[j].isBody && order[j].block == ref.block);
+    final next = order[j];
+    if (next.cell == null) return next;
+    var best = next;
+    var bestDistance = double.infinity;
+    final cols = (rowsOf(next.block)[next.cell![0]] as List<dynamic>).length;
+    for (var col = 0; col < cols; col++) {
+      final candidate = inCell(next.block, next.cell![0], col);
+      final box = _boxOf(candidate);
+      if (box == null) continue;
+      final left = box.localToGlobal(Offset.zero).dx;
+      final distance = (x - x.clamp(left, left + box.size.width)).abs();
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = candidate;
+      }
+    }
+    return best;
   }
 
   /// Page Up / Page Down: scrolls one screen and puts the caret on the text
-  /// that is now where the caret was ([caret], global), like Word.
-  void onPage(bool down, Offset caret) {
-    if (!_scroll.hasClients) return;
+  /// that is now where the caret was, like Word.
+  bool moveByPage(bool forward, {required bool extend}) {
+    final from = _selected().extent;
+    final box = _boxOf(from.para);
+    if (!_scroll.hasClients || box == null) return true;
+    final caret = box.localToGlobal(box.getLocalRectForCaret(from.position).center);
     final pos = _scroll.position;
-    final step = (pos.viewportDimension - 48).clamp(48.0, double.infinity) * (down ? 1 : -1);
+    final step = (pos.viewportDimension - 48).clamp(48.0, double.infinity) * (forward ? 1 : -1);
     final to = (pos.pixels + step).clamp(pos.minScrollExtent, pos.maxScrollExtent);
     final moved = to - pos.pixels;
     _scroll.jumpTo(to);
     // What the scroll could not cover (near the ends) moves the caret instead.
     final point = caret.translate(0, step - moved);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _placeCaretAt(point));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = _positionAt(point, extend ? from.para.area : 'body');
+      if (target != null) _moveTo(target, extend: extend);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+    return true;
   }
 
   /// Ctrl+Home / Ctrl+End.
-  void onDocumentEdge(bool end) {
-    final order = _bodyOrder();
-    if (order.isEmpty) return;
-    final target = end ? order.last : order.first;
-    _focusPara(target, end ? (_controllers[target.key]?.text.length ?? 0) : 0);
+  bool moveToEdge(bool forward, {required bool extend}) {
+    final order = extend ? _orderIn(_selected().anchor.para.area) : _bodyOrder();
+    if (order.isEmpty) return true;
+    final target = forward ? order.last : order.first;
+    return _moveTo(DocPos(target, forward ? _textOf(target).length : 0), extend: extend);
   }
 
   /// Ctrl+Up / Ctrl+Down: start of this or the previous paragraph, or of the
   /// next paragraph.
-  void onParagraphJump(ParaRef ref, bool down, int offset) {
-    if (!down && offset > 0) {
-      _focusPara(ref, 0);
-      return;
-    }
-    final order = _paragraphOrder();
-    final i = order.indexOf(ref);
-    final j = down ? i + 1 : i - 1;
-    if (i < 0 || j < 0 || j >= order.length) {
-      if (down) _focusPara(ref, _controllers[ref.key]?.text.length ?? 0);
-      return;
-    }
-    _focusPara(order[j], 0);
+  bool moveByParagraph(bool forward, {required bool extend}) {
+    final from = _selected().extent;
+    if (!forward && from.offset > 0) return _moveTo(DocPos(from.para, 0), extend: extend);
+    final next = _neighbour(from.para, forward, inArea: extend);
+    if (next != null) return _moveTo(DocPos(next, 0), extend: extend);
+    return _moveTo(DocPos(from.para, forward ? _textOf(from.para).length : 0), extend: extend);
   }
 
-  /// Puts the caret in the body paragraph nearest to [point] (global), at
-  /// the character closest to it. Used by Page Up / Down and by clicks on
-  /// the page outside the text (margins, gaps, below the last line).
-  void _placeCaretAt(Offset point) {
+  /// Ctrl+A: the whole body, or the whole header or footer.
+  bool selectAll() {
+    final order = _orderIn(_current.area);
+    if (order.isEmpty) return false;
+    final body = _current.isBody;
+    if (order.length == 1 && !(body && _blocks.length > 1)) return false;
+    _select(DocRange(DocPos(order.first, 0), DocPos(order.last, _textOf(order.last).length), all: body));
+    return true;
+  }
+
+  // ---- mouse -----------------------------------------------------------------------
+
+  /// The position in a paragraph nearest to [point] (global).
+  DocPos? _positionIn(ParaRef ref, Offset point) {
+    final box = _boxOf(ref);
+    if (box == null) return null;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final half = box.preferredLineHeight / 2;
+    final lo = top + half;
+    final hi = top + box.size.height - half;
+    return DocPos.at(ref, box.getPositionForPoint(Offset(point.dx, point.dy.clamp(lo, hi < lo ? lo : hi))));
+  }
+
+  /// The text position nearest to [point] (global) in the body, header or
+  /// footer: for the margins, gaps and the space below the last line.
+  DocPos? _positionAt(Offset point, String area) {
+    Rect? rectOf(ParaRef ref) {
+      final box = _boxOf(ref);
+      return box == null ? null : box.localToGlobal(Offset.zero) & box.size;
+    }
+
+    // While dragging, mostly still the same paragraph.
+    final last = _lastHit;
+    if (last != null && last.area == area && _controllers.containsKey(last.key) && (rectOf(last)?.contains(point) ?? false)) {
+      return _positionIn(last, point);
+    }
     ParaRef? best;
-    RenderEditable? bestBox;
     var bestDistance = double.infinity;
-    for (final ref in _bodyOrder()) {
-      final box = _editable(ref)?.renderEditable;
-      if (box == null || !box.hasSize || !box.attached) continue;
-      final rect = box.localToGlobal(Offset.zero) & box.size;
-      final dy = point.dy < rect.top ? rect.top - point.dy : (point.dy > rect.bottom ? point.dy - rect.bottom : 0.0);
-      final dx = point.dx < rect.left ? rect.left - point.dx : (point.dx > rect.right ? point.dx - rect.right : 0.0);
+    for (final ref in _orderIn(area)) {
+      final rect = rectOf(ref);
+      if (rect == null) continue;
+      final dy = (point.dy - point.dy.clamp(rect.top, rect.bottom)).abs();
+      final dx = (point.dx - point.dx.clamp(rect.left, rect.right)).abs();
       final d = dy * 1000 + dx; // nearest line first, then nearest column (tables)
       if (d < bestDistance) {
         bestDistance = d;
         best = ref;
-        bestBox = box;
       }
     }
-    if (best == null || bestBox == null) return;
-    final rect = bestBox.localToGlobal(Offset.zero) & bestBox.size;
-    final half = bestBox.preferredLineHeight / 2;
-    final lo = rect.top + half;
-    final hi = rect.bottom - half < lo ? lo : rect.bottom - half;
-    final y = point.dy.clamp(lo, hi);
-    _focusPara(best, bestBox.getPositionForPoint(Offset(point.dx, y)).offset);
+    _lastHit = best;
+    return best == null ? null : _positionIn(best, point);
   }
 
-  /// Moves the caret to the neighbouring paragraph (arrow keys at an edge).
-  void onNavigate(ParaRef ref, bool forward) {
-    final order = _paragraphOrder();
-    final i = order.indexOf(ref);
-    final j = forward ? i + 1 : i - 1;
-    if (i < 0 || j < 0 || j >= order.length) return;
-    final target = order[j];
-    _focusPara(target, forward ? 0 : (_controllers[target.key]?.text.length ?? 0));
+  /// Puts the caret in the body text nearest to [point] (global): a tap on
+  /// the page outside the text.
+  void _placeCaretAt(Offset point) {
+    final pos = _positionAt(point, 'body');
+    if (pos != null) _moveCaret(pos);
+  }
+
+  /// What a press selects at [pos]: nothing but the place, with a double
+  /// click its word, with a triple click its paragraph.
+  DocRange _unitAt(DocPos pos) {
+    if (_clicks == 2) {
+      final word = _boxOf(pos.para)?.getWordBoundary(pos.position);
+      if (word != null && word.isValid) return DocRange(DocPos(pos.para, word.start), DocPos(pos.para, word.end));
+    }
+    if (_clicks == 3) return DocRange(DocPos(pos.para, 0), DocPos(pos.para, _textOf(pos.para).length));
+    return DocRange(pos, pos);
+  }
+
+  /// A mouse button went down on paragraph [ref], or on the empty page.
+  void onMouseDown(PointerDownEvent event, ParaRef? ref) {
+    final point = event.position;
+    if (event.buttons == kSecondaryButton) {
+      // Only claimed on the selection, which it keeps.
+      showRangeMenu(point);
+      return;
+    }
+    final pos = ref == null ? _positionAt(point, 'body') : _positionIn(ref, point);
+    if (pos == null) return;
+    final again = event.timeStamp - _clickTime < const Duration(milliseconds: 500) && (point - _clickPoint).distance < 8;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    _clicks = again && !shift ? _clicks % 3 + 1 : 1;
+    _clickTime = event.timeStamp;
+    _clickPoint = point;
+    _dragPoint = point;
+    _dragging = false;
+    final anchor = _selected().anchor;
+    if (shift && anchor.para.area == pos.para.area) {
+      _select(DocRange(anchor, pos), reveal: false);
+      _dragFrom = DocRange(anchor, anchor);
+    } else {
+      final unit = _unitAt(pos);
+      _select(unit, reveal: false);
+      _dragFrom = unit;
+    }
+    // Reopens the input connection if it was closed while focused.
+    editableOf(pos.para)?.requestKeyboard();
+  }
+
+  void onMouseMove(Offset point) {
+    if (_dragFrom == null) return;
+    _dragPoint = point;
+    if (!_dragging && (point - _clickPoint).distance < 2) return;
+    _dragging = true;
+    _extendDrag();
+    if (_dragOvershoot() == 0) {
+      _dragScroll?.cancel();
+      _dragScroll = null;
+    } else if (!(_dragScroll?.isActive ?? false)) {
+      _dragScroll = Timer.periodic(const Duration(milliseconds: 16), (_) => _scrollDrag());
+    }
+  }
+
+  /// How far the pointer is above (negative) or below the pages' view.
+  double _dragOvershoot() {
+    final view = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (view == null || !view.hasSize) return 0;
+    final top = view.localToGlobal(Offset.zero).dy + 8;
+    final bottom = top + view.size.height - 16;
+    return bottom < top ? 0 : _dragPoint.dy - _dragPoint.dy.clamp(top, bottom);
+  }
+
+  void _scrollDrag() {
+    final over = _dragOvershoot();
+    if (!mounted || _dragFrom == null || over == 0 || !_scroll.hasClients) {
+      _dragScroll?.cancel();
+      _dragScroll = null;
+      return;
+    }
+    final pos = _scroll.position;
+    final to = (pos.pixels + (over * 0.4).clamp(-40.0, 40.0)).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (to == pos.pixels) return;
+    _scroll.jumpTo(to);
+    _extendDrag();
+  }
+
+  /// Extends the selection to the pointer, by whole words or paragraphs
+  /// after a double or triple click. The focus follows on release.
+  void _extendDrag() {
+    final from = _dragFrom;
+    if (from == null) return;
+    final pos = _positionAt(_dragPoint, from.start.para.area);
+    if (pos == null) return;
+    final unit = _unitAt(pos);
+    if (unit.start.compareTo(from.start) < 0) {
+      range.value = DocRange(from.end, unit.start);
+    } else {
+      range.value = DocRange(from.start, unit.end.compareTo(from.end) > 0 ? unit.end : from.end);
+    }
+  }
+
+  void onMouseUp() {
+    _dragScroll?.cancel();
+    _dragScroll = null;
+    final sel = range.value;
+    if (mounted && _dragFrom != null && _dragging && sel != null) _select(sel, reveal: false);
+    _dragFrom = null;
+    _dragging = false;
+  }
+
+  /// Whether a right click at [point] is on a selection across paragraphs.
+  /// Elsewhere it ends that selection, and the text field handles it.
+  bool claimsRightClick(Offset point) {
+    final sel = range.value;
+    if (sel == null) return false;
+    final pos = _positionAt(point, sel.start.para.area);
+    if (pos != null && pos.compareTo(sel.start) >= 0 && pos.compareTo(sel.end) <= 0) return true;
+    clearRange();
+    return false;
+  }
+
+  /// Context menu of a selection across paragraphs.
+  Future<void> showRangeMenu(Offset point) async {
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(point.dx, point.dy, point.dx, point.dy),
+      items: [
+        PopupMenuItem(value: 'cut', child: Text(t('Cut'))),
+        PopupMenuItem(value: 'copy', child: Text(t('Copy'))),
+        PopupMenuItem(value: 'paste', child: Text(t('Paste'))),
+      ],
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'cut' || 'copy':
+        copySelection(cut: action == 'cut');
+      case 'paste':
+        await paste();
+    }
+  }
+
+  // ---- editing the selection -------------------------------------------------------
+
+  /// Replaces [sel] in the core only; returns the end of the new text.
+  DocPos? _replaceInCore(DocRange sel, String text, {String op = 'writer.replace_range'}) {
+    final end = _call(op, {
+      'from': sel.start.toJson(),
+      'to': sel.end.toJson(),
+      'text': text,
+      if (sel.all) 'all': true,
+    });
+    if (end is! Map<String, dynamic>) return null;
+    return DocPos(ParaRef.fromJson(end['para'] as Map<String, dynamic>), end['at'] as int);
+  }
+
+  /// Replaces the selection; line breaks in [text] start new paragraphs.
+  bool _replaceSelection(String text, {String op = 'writer.replace_range'}) {
+    final end = _replaceInCore(_selected(), text, op: op);
+    if (end == null) return false;
+    _reload(focus: end.para, offset: end.offset);
+    return true;
+  }
+
+  /// Deletes the selection across paragraphs because something is typed in
+  /// [c], the focused field, and returns the field's new value. The field
+  /// moves to the paragraph that remains, so that it keeps the focus and an
+  /// input method can go on composing.
+  TextEditingValue? typeOver(ParaController c) {
+    final sel = range.value;
+    final old = c.ref;
+    final editable = editableOf(old);
+    final end = sel == null ? null : _replaceInCore(sel, '');
+    if (end == null) return null;
+    // The input method must not see the field without what was just typed.
+    editable?.beginBatchEdit();
+    scheduleMicrotask(() => editable?.endBatchEdit());
+    if (end.para != old) {
+      final f = _focus.remove(old.key)!;
+      _controllers.remove(old.key);
+      final otherC = _controllers.remove(end.para.key);
+      final otherF = _focus.remove(end.para.key);
+      _controllers[end.para.key] = c;
+      _focus[end.para.key] = f;
+      if (otherC != null && otherF != null) {
+        _controllers[old.key] = otherC;
+        _focus[old.key] = otherF;
+      }
+    }
+    _current = end.para;
+    _reload();
+    _syncing++;
+    c.value = TextEditingValue(
+      text: c.text,
+      selection: TextSelection.collapsed(offset: end.offset.clamp(0, c.text.length)),
+    );
+    _syncing--;
+    return c.value;
+  }
+
+  /// Backspace and Delete: the selection across paragraphs, or at the edge
+  /// of a paragraph its join with the neighbour.
+  bool onDelete(bool forward) {
+    if (range.value != null) {
+      _replaceSelection('');
+      return true;
+    }
+    final sel = _selected();
+    if (!sel.isCollapsed) return false;
+    final at = sel.extent;
+    if (!forward && at.offset == 0) {
+      onBackspaceAtStart(at.para);
+      return true;
+    }
+    if (!forward || at.offset < _textOf(at.para).length) return false;
+    final cell = at.para.cell;
+    final next = cell != null
+        ? ParaRef(at.para.block, [cell[0], cell[1], cell[2] + 1])
+        : ParaRef(at.para.block + 1, null, at.para.area);
+    if (next.isBody && cell == null && next.block < _blocks.length) {
+      if ((_blocks[next.block] as Map<String, dynamic>)['type'] == 'page_break') {
+        _call('writer.remove_block', {'at': next.block});
+        _reload(focus: at.para, offset: at.offset);
+        return true;
+      }
+    }
+    if (_paraJson(next) != null) {
+      _replaceInCore(DocRange(at, DocPos(next, 0)), '');
+      _call('writer.break_undo');
+      _reload(focus: at.para, offset: at.offset);
+    }
+    return true;
+  }
+
+  /// Copies or cuts the selection (false: there is none). The system
+  /// clipboard gets its text; the core keeps it with its formatting.
+  bool copySelection({bool cut = false}) {
+    final sel = _selected();
+    if (sel.isCollapsed) return false;
+    final text = _call('writer.copy', {
+      'from': sel.start.toJson(),
+      'to': sel.end.toJson(),
+      if (sel.all) 'all': true,
+    });
+    if (text is! String) return true;
+    Clipboard.setData(ClipboardData(text: text));
+    if (cut && _replaceSelection('')) _call('writer.break_undo');
+    return true;
+  }
+
+  /// Pastes over the selection: with its formatting what was copied in
+  /// Akshara (unless [plain]), and text from elsewhere with its lines as
+  /// paragraphs.
+  Future<void> paste({bool plain = false}) async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (text == null || text.isEmpty || !mounted) return;
+    if (_replaceSelection(text, op: plain ? 'writer.replace_range' : 'writer.paste')) _call('writer.break_undo');
   }
 
   List<ParaRef> _paragraphOrder() {
@@ -512,7 +1054,13 @@ class WriterPageState extends State<WriterPage> {
     return out;
   }
 
+  /// A paragraph got the focus (when the page did not give it: a tap).
   void onFocused(ParaRef ref) {
+    if (_current != ref) clearRange();
+    _setCurrent(ref);
+  }
+
+  void _setCurrent(ParaRef ref) {
     if (_current != ref || _frame != null) {
       _call('writer.break_undo');
       setState(() {
@@ -531,6 +1079,7 @@ class WriterPageState extends State<WriterPage> {
   void _selectFrame(int b) {
     if (_frame == b) return;
     _call('writer.break_undo');
+    clearRange();
     setState(() => _frame = b);
     if (!_frameFocus.hasFocus) _frameFocus.requestFocus();
   }
@@ -538,15 +1087,13 @@ class WriterPageState extends State<WriterPage> {
   /// Types dictated text at the caret (replacing a selection), with a
   /// separating space when the caret follows a word.
   void _insertDictation(String text) {
-    final ref = _current;
-    final c = _controllers[ref.key];
+    final start = _selected().start;
+    final c = _controllers[start.para.key];
     if (c == null) return;
-    final (start, end) = _selection();
-    final before = c.text.substring(0, start.clamp(0, c.text.length));
-    final insert = before.isEmpty || RegExp(r'\s$').hasMatch(before) ? text : ' $text';
-    _call('writer.replace', {'para': ref.toJson(), 'start': start, 'end': end, 'text': insert});
-    _call('writer.break_undo');
-    _reload(focus: ref, offset: start + insert.length);
+    final before = c.text.substring(0, start.offset);
+    if (_replaceSelection(before.isEmpty || RegExp(r'\s$').hasMatch(before) ? text : ' $text')) {
+      _call('writer.break_undo');
+    }
   }
 
   /// Inserts a chat answer (Markdown) after the current paragraph.
@@ -658,6 +1205,16 @@ class WriterPageState extends State<WriterPage> {
                 border: Border.all(color: selected ? theme.colorScheme.primary : Colors.transparent, width: 2),
               ),
               child: content,
+            ),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ValueListenableBuilder(
+                  valueListenable: range,
+                  builder: (context, range, _) => range != null && range.coversBlock(b)
+                      ? ColoredBox(color: theme.colorScheme.primary.withValues(alpha: 0.4))
+                      : const SizedBox.shrink(),
+                ),
+              ),
             ),
             if (selected)
               Positioned(
@@ -792,82 +1349,88 @@ class WriterPageState extends State<WriterPage> {
   void redo() => _history('redo');
 
   void _history(String op) {
-    final sel = _controllers[_current.key]?.selection.baseOffset ?? 0;
+    final at = _selected().start;
     if (core({'op': op, 'doc': _doc}) == true) {
+      _reload();
+      // The same place, or the next paragraph if that one is gone.
       final order = _paragraphOrder();
-      _reload(focus: order.contains(_current) ? _current : (order.isEmpty ? null : order.first), offset: sel);
+      if (order.isEmpty) return;
+      final ref = order.firstWhere((r) => r.compareTo(at.para) >= 0, orElse: () => order.last);
+      _focusPara(ref, ref == at.para ? at.offset : 0);
     }
   }
 
   // ---- formatting ------------------------------------------------------------------
 
-  (int, int) _selection() {
-    final c = _controllers[_current.key];
-    if (c == null) return (0, 0);
-    final s = c.selection;
-    if (!s.isValid) return (c.text.length, c.text.length);
-    return (s.start, s.end);
-  }
-
+  /// Attributes all of the selected text has.
   Map<String, dynamic> _attrsAtSelection() {
-    final c = _controllers[_current.key];
-    if (c == null) return const {};
-    final (start, end) = _selection();
-    return c.attrsAt(start, end);
+    final sel = range.value;
+    if (sel == null) {
+      final now = _selected();
+      return _controllers[now.start.para.key]?.attrsAt(now.start.offset, now.end.offset) ?? const {};
+    }
+    Map<String, dynamic>? common;
+    for (final (c, start, end) in _selectedParts(sel)) {
+      if (end == start) continue;
+      final attrs = c.attrsAt(start, end);
+      if (common == null) {
+        common = attrs;
+      } else {
+        common.removeWhere((k, v) => attrs[k] != v);
+      }
+      if (common.isEmpty) break;
+    }
+    return common ?? const {};
   }
 
   void toggleAttr(String name) {
-    final (start, end) = _selection();
     final on = _attrsAtSelection()[name] == true;
     final patch = <String, Object?>{name: !on};
     if (name == 'superscript' && !on) patch['subscript'] = false;
     if (name == 'subscript' && !on) patch['superscript'] = false;
-    _applyPatch(patch, start, end);
+    _format({'patch': patch});
   }
 
-  void _applyPatch(Map<String, Object?> patch, int start, int end) {
-    final ref = _current;
-    if (_call('writer.attrs', {'para': ref.toJson(), 'start': start, 'end': end, 'patch': patch}) == null &&
-        _controllers[ref.key] == null) {
-      return;
-    }
-    _reload();
+  /// Formats the selected text or paragraphs (see `writer.format_range`) and
+  /// leaves them selected.
+  void _format(Map<String, Object?> format, [DocRange? selection]) {
+    final sel = selection ?? _selected();
+    _call('writer.format_range', {'from': sel.start.toJson(), 'to': sel.end.toJson(), ...format});
+    _reload(keepRange: true);
+    _selectLater(sel);
+  }
+
+  /// Selects [sel] once the next frame has shown the changed paragraphs.
+  void _selectLater(DocRange sel) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final c = _controllers[ref.key];
-      if (c != null) {
-        c.selection = TextSelection(baseOffset: start, extentOffset: end);
-        _focus[ref.key]?.requestFocus();
-      }
+      if (mounted) _select(sel, reveal: false);
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  void _setKind(String kind, [int level = 0]) {
-    final sel = _selection().$1;
-    _call('writer.kind', {'para': _current.toJson(), 'kind': {'kind': kind, 'level': level}});
-    _reload(focus: _current, offset: sel);
-  }
+  void _setKind(String kind, [int level = 0]) => _format({
+        'kind': {'kind': kind, 'level': level},
+      });
 
   void _toggleList(String kind) {
-    final current = _paraJson(_current)?['kind'];
+    final current = _paraJson(_selected().start.para)?['kind'];
     _setKind(current == kind ? 'normal' : kind);
   }
 
-  void _setAlign(String align) {
-    final sel = _selection().$1;
-    _call('writer.align', {'para': _current.toJson(), 'align': align});
-    _reload(focus: _current, offset: sel);
-  }
+  void _setAlign(String align) => _format({'align': align});
 
   Future<void> _editLink() async {
-    final (start, end) = _selection();
-    if (start == end) {
+    final sel = _selected();
+    if (sel.isCollapsed) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t('Select the text to link first.'))));
       return;
     }
     final current = _attrsAtSelection()['link'] as String? ?? 'https://';
     final url = await askText(context, 'Hyperlink', initial: current, label: t('http(s):// or mailto: address'));
     if (url == null) return;
-    _applyPatch({'link': url.trim().isEmpty ? null : url.trim()}, start, end);
+    _format({
+      'patch': {'link': url.trim().isEmpty ? null : url.trim()},
+    }, sel);
   }
 
   void _insertTable() async {
@@ -883,31 +1446,29 @@ class WriterPageState extends State<WriterPage> {
 
   /// Converts the selection (or the whole paragraph) with teltools.
   void _convertText(String spec) {
-    final c = _controllers[_current.key];
-    if (c == null) return;
-    var (start, end) = _selection();
-    if (start == end) {
-      start = 0;
-      end = c.text.length;
+    var sel = _selected();
+    if (sel.isCollapsed) {
+      final ref = sel.extent.para;
+      sel = DocRange(DocPos(ref, 0), DocPos(ref, _textOf(ref).length));
     }
-    if (start == end) return;
-    final parts = spec.split(':');
-    final String converted;
+    final [mode, script, ...] = spec.split(':');
+    final parts = <Map<String, Object?>>[];
+    var end = sel.end;
     try {
-      converted = transliterate(c.text.substring(start, end), script: parts[1], mode: parts[0]);
+      for (final (c, from, to) in _selectedParts(sel)) {
+        if (from == to) continue;
+        final converted = transliterate(c.text.substring(from, to), script: script, mode: mode);
+        parts.add({'para': c.ref.toJson(), 'start': from, 'end': to, 'text': converted});
+        if (c.ref == sel.end.para) end = DocPos(c.ref, from + converted.length);
+      }
     } on CoreError catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
       return;
     }
-    final ref = _current;
-    _call('writer.replace', {'para': ref.toJson(), 'start': start, 'end': end, 'text': converted});
+    if (parts.isEmpty) return;
+    _call('writer.replace_parts', {'parts': parts});
     _reload();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctl = _controllers[ref.key];
-      if (ctl == null) return;
-      ctl.selection = TextSelection(baseOffset: start, extentOffset: (start + converted.length).clamp(0, ctl.text.length));
-      _focus[ref.key]?.requestFocus();
-    });
+    _selectLater(DocRange(sel.start, end, all: sel.all));
   }
 
   void _insertPageBreak() {
@@ -932,11 +1493,10 @@ class WriterPageState extends State<WriterPage> {
   }
 
   void _insertField(String field) {
-    final ref = _current;
-    final (start, end) = _selection();
-    if (end > start) _call('writer.replace', {'para': ref.toJson(), 'start': start, 'end': end, 'text': ''});
-    _call('writer.field', {'para': ref.toJson(), 'at': start, 'field': field});
-    _reload(focus: ref, offset: start + 1);
+    final at = _replaceInCore(_selected(), '');
+    if (at == null) return;
+    _call('writer.field', {'para': at.para.toJson(), 'at': at.offset, 'field': field});
+    _reload(focus: at.para, offset: at.offset + 1);
   }
 
   Future<void> _letterhead() async {
@@ -1012,10 +1572,8 @@ class WriterPageState extends State<WriterPage> {
       final hit = hits[_hitIndex] as Map<String, dynamic>;
       final ref = ParaRef.fromJson(hit['para'] as Map<String, dynamic>);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final c = _controllers[ref.key];
-        if (c == null) return;
-        c.selection = TextSelection(baseOffset: hit['start'] as int, extentOffset: hit['end'] as int);
-        _focus[ref.key]?.requestFocus();
+        if (!mounted) return;
+        _select(DocRange(DocPos(ref, hit['start'] as int), DocPos(ref, hit['end'] as int)), reveal: false);
         final ctx = _focus[ref.key]?.context;
         if (ctx != null) Scrollable.ensureVisible(ctx, alignment: 0.3, duration: const Duration(milliseconds: 150));
       });
@@ -1092,6 +1650,7 @@ class WriterPageState extends State<WriterPage> {
   Widget _pages(ThemeData theme, List<List<Widget>> sheets,
       {required bool narrow, required double pageWidth, required double pageHeight, required double effMargin}) {
     return ColoredBox(
+      key: _viewportKey,
       color: theme.brightness == Brightness.dark ? const Color(0xFF202124) : const Color(0xFFE8E6E1),
       child: Scrollbar(
         controller: _scroll,
@@ -1099,17 +1658,20 @@ class WriterPageState extends State<WriterPage> {
           controller: _scroll,
           padding: EdgeInsets.symmetric(vertical: narrow ? 0 : 24, horizontal: narrow ? 0 : 16),
           child: Center(
-            child: Column(
-              children: [
-                for (var i = 0; i < sheets.length; i++) ...[
-                  if (i > 0) SizedBox(height: narrow ? 8 : 24),
-                  _sheet(theme, i, sheets.length, sheets[i],
-                      width: narrow ? double.infinity : pageWidth,
-                      minHeight: narrow ? 0 : pageHeight,
-                      margin: effMargin,
-                      shadow: !narrow),
+            // Presses anywhere on the pages keep the focus in the document.
+            child: TextFieldTapRegion(
+              child: Column(
+                children: [
+                  for (var i = 0; i < sheets.length; i++) ...[
+                    if (i > 0) SizedBox(height: narrow ? 8 : 24),
+                    _sheet(theme, i, sheets.length, sheets[i],
+                        width: narrow ? double.infinity : pageWidth,
+                        minHeight: narrow ? 0 : pageHeight,
+                        margin: effMargin,
+                        shadow: !narrow),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -1127,21 +1689,25 @@ class WriterPageState extends State<WriterPage> {
     final bodyMin = (minHeight - 2 * margin - estimate).clamp(0.0, double.infinity);
     final dark = theme.brightness == Brightness.dark;
     // The paper is painted behind the content by a detector that receives
-    // only the taps nothing on the page takes (margins, gaps between and
-    // below paragraphs) and puts the caret on the nearest line, as in Word.
+    // only the presses nothing on the page takes (margins, gaps between and
+    // below paragraphs) and puts the caret on the nearest line, as in Word;
+    // dragging from there selects.
     // Text, pictures, tables and handles get their own taps first.
     return SizedBox(
       width: width,
       child: Stack(
         children: [
           Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapUp: (d) => _placeCaretAt(d.globalPosition),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: dark ? const Color(0xFF2B2B2B) : Colors.white,
-                  boxShadow: shadow ? const [BoxShadow(blurRadius: 6, color: Color(0x33000000))] : null,
+            child: MouseSelect(
+              page: this,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (d) => _placeCaretAt(d.globalPosition),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: dark ? const Color(0xFF2B2B2B) : Colors.white,
+                    boxShadow: shadow ? const [BoxShadow(blurRadius: 6, color: Color(0x33000000))] : null,
+                  ),
                 ),
               ),
             ),
@@ -1263,19 +1829,23 @@ class WriterPageState extends State<WriterPage> {
     final c = _controllers[ref.key];
     final f = _focus[ref.key];
     if (c == null || f == null) return const SizedBox.shrink();
-    return ParaField(
+    return KeyedSubtree(
       key: ValueKey('para-${ref.key}'),
-      paraRef: ref,
-      controller: c,
-      focusNode: f,
-      kind: block['kind'] as String,
-      level: (block['level'] as int?) ?? 0,
-      align: block['align'] as String? ?? 'left',
-      label: label,
-      scale: _scale,
-      page: this,
-      indent: ((block['indent'] as num?) ?? 0).toDouble(),
-      spaceBefore: ((block['space_before'] as num?) ?? 0).toDouble(),
+      child: ParaField(
+        // Follows its controller when typeOver moves that to another place.
+        key: GlobalObjectKey(c),
+        paraRef: ref,
+        controller: c,
+        focusNode: f,
+        kind: block['kind'] as String,
+        level: (block['level'] as int?) ?? 0,
+        align: block['align'] as String? ?? 'left',
+        label: label,
+        scale: _scale,
+        page: this,
+        indent: ((block['indent'] as num?) ?? 0).toDouble(),
+        spaceBefore: ((block['space_before'] as num?) ?? 0).toDouble(),
+      ),
     );
   }
 
@@ -1393,10 +1963,9 @@ class WriterPageState extends State<WriterPage> {
                 for (final s in const [8.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 24.0, 32.0, 48.0])
                   PopupMenuItem(value: s, child: Text('${s.toInt()} pt')),
               ],
-              onSelected: (s) {
-                final (start, end) = _selection();
-                _applyPatch({'size': s == -1 ? null : s}, start, end);
-              },
+              onSelected: (s) => _format({
+                'patch': {'size': s == -1 ? null : s},
+              }),
             ),
             IconButton(tooltip: t('Hyperlink'), icon: const Icon(Icons.link), onPressed: _editLink),
             const _Sep(),
@@ -1516,10 +2085,9 @@ class WriterPageState extends State<WriterPage> {
             ]),
           ),
       ],
-      onSelected: (i) {
-        final (start, end) = _selection();
-        _applyPatch({attr: colors[i] == null ? null : hexOf(colors[i]!)}, start, end);
-      },
+      onSelected: (i) => _format({
+        'patch': {attr: colors[i] == null ? null : hexOf(colors[i]!)},
+      }),
     );
   }
 

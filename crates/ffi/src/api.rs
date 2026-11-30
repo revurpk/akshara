@@ -13,7 +13,7 @@ use office_indic::Script;
 use office_math::Formula;
 use office_odf::{read_file_limited, write_file_atomic, write_private_file, Limits, OdfError, Rgb};
 use office_writer::{
-    self as writer, Align, Area, AttrPatch, Block, Document, Field, Letterhead, PageSetup, ParaKind, ParaRef, Table,
+    self as writer, Align, Area, AttrPatch, Block, Document, Field, Letterhead, PageSetup, ParaKind, ParaRef, Pos, RangeFormat, Table,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -58,6 +58,9 @@ pub struct Registry {
     /// Shapes copied with `shapes.copy`, pasted with `shapes.paste` into
     /// any drawing, slide or Writer canvas.
     clipboard: Vec<Shape>,
+    /// Text copied with `writer.copy`: its plain text, as it is on the
+    /// system clipboard, and its formatted content for `writer.paste`.
+    text_clipboard: Option<(String, writer::Fragment)>,
 }
 
 /// Most documents one process may keep open.
@@ -112,6 +115,11 @@ impl Args<'_> {
         let text = self.str(key)?;
         Range::parse(text).filter(Range::is_valid).ok_or_else(|| bad(format!("invalid range '{text}'")))
     }
+    fn pos(&self, key: &str) -> R<Pos> {
+        let v = self.get(key)?.as_object().ok_or_else(|| bad(format!("'{key}' must be an object")))?;
+        let a = Args(v);
+        Ok(Pos::new(a.para("para")?, a.usize("at")?))
+    }
     fn para(&self, key: &str) -> R<ParaRef> {
         let v = self.get(key)?.as_object().ok_or_else(|| bad(format!("'{key}' must be an object")))?;
         let a = Args(v);
@@ -133,6 +141,10 @@ impl Args<'_> {
             _ => Err(bad("'cell' must be [row, column, paragraph]")),
         }
     }
+}
+
+fn pos_json(p: Pos) -> Value {
+    json!({ "para": para_json(p.para), "at": p.at })
 }
 
 fn para_json(r: ParaRef) -> Value {
@@ -1026,6 +1038,73 @@ impl Registry {
                     Some((p, at)) => json!({ "para": para_json(p), "at": at }),
                     None => Value::Null,
                 })
+            }
+            "writer.replace_range" => {
+                let text = a.str("text")?.to_owned();
+                let pos = if a.opt_bool("all").unwrap_or(false) {
+                    self.writer(&a)?.replace_body(text.as_str())?
+                } else {
+                    let (from, to) = (a.pos("from")?, a.pos("to")?);
+                    self.writer(&a)?.replace_range(from, to, text.as_str())?
+                };
+                Ok(pos_json(pos))
+            }
+            "writer.copy" => {
+                let (from, to) = (a.pos("from")?, a.pos("to")?);
+                let all = a.opt_bool("all").unwrap_or(false);
+                let d = self.writer(&a)?;
+                let mut text = d.range_text(from, to)?;
+                let fragment = if all { d.copy_body() } else { d.copy_range(from, to)? };
+                if text.is_empty() && fragment.blocks().len() > 1 {
+                    // Only pictures: the system clipboard still needs some
+                    // text (Unicode's "object replacement character").
+                    text.push('\u{fffc}');
+                }
+                self.text_clipboard = Some((text.clone(), fragment));
+                Ok(json!(text))
+            }
+            "writer.paste" => {
+                let text = a.str("text")?.replace("\r\n", "\n").replace('\r', "\n");
+                let range = match a.opt_bool("all") {
+                    Some(true) => None,
+                    _ => Some((a.pos("from")?, a.pos("to")?)),
+                };
+                // Still what was copied here, or newer text of another app?
+                let copied = self.text_clipboard.take();
+                let same = copied.as_ref().filter(|(t, _)| t.replace("\r\n", "\n").replace('\r', "\n") == text);
+                let new = match same {
+                    Some((_, fragment)) => writer::Insert::Fragment(fragment),
+                    None => writer::Insert::Text(&text),
+                };
+                let pos = self.writer(&a).and_then(|d| match range {
+                    Some((from, to)) => d.replace_range(from, to, new),
+                    None => d.replace_body(new),
+                });
+                self.text_clipboard = copied;
+                Ok(pos_json(pos?))
+            }
+            "writer.format_range" => {
+                let (from, to) = (a.pos("from")?, a.pos("to")?);
+                let format = RangeFormat {
+                    attrs: a.0.get("patch").map(attr_patch).transpose()?,
+                    kind: a.0.get("kind").map(para_kind).transpose()?,
+                    align: a.opt_str("align").map(align_arg).transpose()?,
+                    indent: a.0.get("delta").map(|_| a.i32("delta")).transpose()?,
+                };
+                self.writer(&a)?.format_range(from, to, &format)?;
+                Ok(Value::Null)
+            }
+            "writer.replace_parts" => {
+                let parts = a.get("parts")?.as_array().ok_or_else(|| bad("'parts' must be a list"))?;
+                let parts = parts
+                    .iter()
+                    .map(|v| {
+                        let p = Args(v.as_object().ok_or_else(|| bad("each part must be an object"))?);
+                        Ok((p.para("para")?, p.usize("start")?, p.usize("end")?, p.str("text")?.to_owned()))
+                    })
+                    .collect::<R<Vec<_>>>()?;
+                self.writer(&a)?.replace_parts(&parts)?;
+                Ok(Value::Null)
             }
             "writer.kind" => {
                 let (r, kind) = (a.para("para")?, para_kind(a.get("kind")?)?);
