@@ -37,6 +37,9 @@
   bounds depth and size first: a stack overflow or running out of memory
   cannot be caught. Never hold the document registry lock (crates/ffi)
   while waiting for files or the network.
+- Start programs only through app/lib/core/programs.dart, by full path, and
+  load libraries only by full path (system libraries excepted): a name alone
+  can be a file in the current folder, next to a downloaded document.
 - Linux builds need the ALSA development files (`libasound2-dev`) for
   microphone capture. Real-model voice test: set AKSHARA_WHISPER_MODEL and
   AKSHARA_WHISPER_WAV (e.g. whisper.cpp's ggml-tiny.bin and jfk.wav).

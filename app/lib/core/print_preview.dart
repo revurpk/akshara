@@ -21,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/l10n.dart';
 import 'file_dialog.dart';
 import 'native.dart';
+import 'programs.dart';
 import 'system_print.dart';
 
 /// Print resolution in dots per inch.
@@ -165,8 +166,8 @@ class _PrintPreviewState extends State<PrintPreview> {
 
   Future<void> _loadPrinters() async {
     try {
-      final list = await Process.run('lpstat', ['-e']);
-      final def = await Process.run('lpstat', ['-d']);
+      final list = await runProgram('lpstat', ['-e']);
+      final def = await runProgram('lpstat', ['-d']);
       final names = (list.stdout as String).split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
       final m = RegExp(r':\s*(\S+)\s*$').firstMatch((def.stdout as String).trim());
       if (!mounted) return;
@@ -374,12 +375,12 @@ class _PrintPreviewState extends State<PrintPreview> {
           }
           if (_canSpool) {
             final args = [if (_printer != null) ...['-d', _printer!], '-n', '$_copies', '-t', _job.title ?? 'Akshara', pdf];
-            final r = await Process.run('lp', args);
+            final r = await runProgram('lp', args);
             if (r.exitCode != 0) throw CoreError('io', (r.stderr as String).trim());
             messenger?.showSnackBar(SnackBar(content: Text(t('Sent {n} page(s) to the printer.', {'n': _pageKeys.length}))));
           } else {
             keep = true;
-            await _openInViewer(pdf);
+            await openWithSystem(pdf);
             messenger?.showSnackBar(SnackBar(content: Text(t('Opened in your PDF viewer; print from there.'))));
           }
           navigator.pop();
@@ -561,15 +562,4 @@ void deleteOldPrintFiles() {
 String _safeName(String name) {
   final cleaned = name.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_').trim();
   return cleaned.isEmpty ? 'document' : (cleaned.length > 80 ? cleaned.substring(0, 80) : cleaned);
-}
-
-/// Opens a file with the system's default application.
-Future<void> _openInViewer(String path) async {
-  if (Platform.isWindows) {
-    await Process.start('explorer.exe', [path], mode: ProcessStartMode.detached);
-  } else if (Platform.isMacOS) {
-    await Process.start('open', [path], mode: ProcessStartMode.detached);
-  } else {
-    await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
-  }
 }

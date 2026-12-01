@@ -53,15 +53,11 @@ DynamicLibrary _openLibrary() {
   final exeDir = File(Platform.resolvedExecutable).parent.path;
   final sep = Platform.pathSeparator;
   final candidates = <String>[
-    if (Platform.isLinux) ...[
-      '$exeDir${sep}lib${sep}libakshara.so',
-      'libakshara.so',
-    ],
-    if (Platform.isWindows) ...['$exeDir${sep}akshara.dll', 'akshara.dll'],
-    if (Platform.isMacOS) ...[
-      '$exeDir$sep..${sep}Frameworks${sep}libakshara.dylib',
-      'libakshara.dylib',
-    ],
+    // Full paths only. A name alone can stand for a file in the current
+    // folder, which can be full of downloads.
+    if (Platform.isLinux) '$exeDir${sep}lib${sep}libakshara.so',
+    if (Platform.isWindows) '$exeDir${sep}akshara.dll',
+    if (Platform.isMacOS) '$exeDir$sep..${sep}Frameworks${sep}libakshara.dylib',
   ];
   Object? lastError;
   for (final path in candidates) {

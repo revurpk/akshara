@@ -26,6 +26,7 @@ import 'file_dialog.dart';
 import 'look.dart';
 import 'native.dart';
 import 'paths.dart';
+import 'programs.dart';
 
 /// Where the latest (published, not preview) release is described.
 final Uri latestReleaseApi = Uri.https('api.github.com', '/repos/revurpk/akshara/releases/latest');
@@ -337,14 +338,11 @@ Future<void> openReleasePage(BuildContext context, AppVersion version) async {
     );
   }
   final url = '${version.page}';
-  final command = Platform.isWindows ? 'explorer.exe' : (Platform.isMacOS ? 'open' : (Platform.isLinux ? 'xdg-open' : null));
-  if (command != null) {
-    try {
-      await Process.start(command, [url], mode: ProcessStartMode.detached);
-      return;
-    } on ProcessException {
-      // Show the address instead.
-    }
+  try {
+    await openWithSystem(url);
+    return;
+  } on ProcessException {
+    // Show the address instead.
   }
   if (!context.mounted) return;
   await showDialog<void>(
