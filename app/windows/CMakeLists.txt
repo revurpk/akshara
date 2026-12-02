@@ -79,20 +79,26 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
   COMPONENT Runtime)
 
 # === Akshara Rust core ======================================================
-# Builds akshara.dll with Cargo and installs it next to the executable.
+# Builds akshara.dll and akshara-pdf.exe, the program that reads PDF files,
+# with Cargo and installs them next to the executable. A prebuilt
+# AKSHARA_PREBUILT_LIB needs akshara-pdf.exe in the same folder.
 set(AKSHARA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 if(DEFINED ENV{AKSHARA_PREBUILT_LIB})
   set(AKSHARA_LIB "$ENV{AKSHARA_PREBUILT_LIB}")
+  get_filename_component(AKSHARA_LIB_DIR "${AKSHARA_LIB}" DIRECTORY)
 else()
   find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{USERPROFILE}/.cargo/bin" REQUIRED)
   add_custom_target(akshara_core ALL
-    COMMAND "${CARGO_EXECUTABLE}" build --locked $<$<NOT:$<CONFIG:Debug>>:--release> -p akshara-ffi
+    COMMAND "${CARGO_EXECUTABLE}" build --locked $<$<NOT:$<CONFIG:Debug>>:--release> -p akshara-ffi -p office-pdf
     WORKING_DIRECTORY "${AKSHARA_ROOT}"
     COMMENT "Building the Akshara Rust core"
     USES_TERMINAL VERBATIM)
   add_dependencies(${BINARY_NAME} akshara_core)
-  set(AKSHARA_LIB "${AKSHARA_ROOT}/target/$<IF:$<CONFIG:Debug>,debug,release>/akshara.dll")
+  set(AKSHARA_LIB_DIR "${AKSHARA_ROOT}/target/$<IF:$<CONFIG:Debug>,debug,release>")
+  set(AKSHARA_LIB "${AKSHARA_LIB_DIR}/akshara.dll")
 endif()
+install(PROGRAMS "${AKSHARA_LIB_DIR}/akshara-pdf.exe" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
 install(FILES "${AKSHARA_LIB}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 

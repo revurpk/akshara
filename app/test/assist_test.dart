@@ -13,6 +13,7 @@ import 'package:akshara/assist/chat_store.dart';
 import 'package:akshara/assist/system_speech.dart';
 import 'package:akshara/assist/voice_button.dart';
 import 'package:akshara/core/document.dart';
+import 'package:akshara/core/file_dialog.dart';
 import 'package:akshara/core/native.dart';
 import 'package:akshara/core/paths.dart';
 import 'package:akshara/l10n/l10n.dart';
@@ -180,6 +181,10 @@ void main() {
     final server = (await tester.runAsync(() => HttpServer.bind(InternetAddress.loopbackIPv4, 0)))!;
     server.listen((req) async {
       await utf8.decoder.bind(req).join();
+      if (req.uri.path == '/api/tags') {
+        req.response.write('{"models":[]}');
+        return req.response.close();
+      }
       req.response.headers.contentType = ContentType('application', 'x-ndjson');
       req.response.write('${jsonEncode({'message': {'content': '# Leave letter\n\nDear '}, 'done': false})}\n');
       req.response.write('${jsonEncode({'message': {'content': 'Principal,'}, 'done': true})}\n');
@@ -271,8 +276,8 @@ void main() {
       expect(store.sessions.single.title, 'one');
       store.deleteAll();
       expect(store.sessions, isEmpty);
-      expect(files(), [other.path]);
-      other.deleteSync();
+      addTearDown(other.deleteSync);
+      expect(files().map(baseName), ['notes.txt']);
     });
 
     test('a chat whose file cannot be deleted stays in the list', () {
@@ -307,6 +312,10 @@ void main() {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       server.listen((req) async {
+        if (req.uri.path == '/api/tags') {
+          req.response.write('{"models":[]}');
+          return req.response.close();
+        }
         final messages = (jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>)['messages'] as List<dynamic>;
         requests.add(messages);
         req.response.bufferOutput = false;

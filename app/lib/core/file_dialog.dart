@@ -124,14 +124,16 @@ class FileDialog extends StatefulWidget {
     super.key,
     required this.title,
     required this.startDir,
-    required this.extensions,
+    this.extensions,
     this.saveFormats,
     this.suggestedName,
   });
 
   final String title;
   final String startDir;
-  final Set<String> extensions;
+
+  /// The files to show; null shows all.
+  final Set<String>? extensions;
   final Map<String, String>? saveFormats;
   final String? suggestedName;
 
@@ -173,7 +175,7 @@ class _FileDialogState extends State<FileDialog> {
         final name = baseName(e.path);
         if (!_showHidden && name.startsWith('.')) return false;
         if (e is Directory) return true;
-        return widget.extensions.contains(extensionOf(e.path));
+        return widget.extensions?.contains(extensionOf(e.path)) ?? true;
       }).toList()
         ..sort((a, b) {
           final ad = a is Directory, bd = b is Directory;

@@ -58,8 +58,13 @@ check asks GitHub for the latest version number.)
 - **AI chat with local models:** ask a model running in
   [Ollama](https://ollama.com) on your computer for a letter, report or plan,
   then open the answer as a formatted Writer document (headings, lists,
-  tables and Mermaid diagrams) or insert it into the open one. Off by
-  default; Akshara only ever connects to `127.0.0.1`.
+  tables and Mermaid diagrams) or insert it into the open one. Give it files
+  with `@name` (documents, PDF, pictures, audio, video), extract the text of
+  PDF files (a model that can see reads scanned pages) and summarise long ones,
+  set its temperature,
+  context size and thinking, and see how much of the context is used. Off by
+  default; Akshara only ever connects to `127.0.0.1`, and warns before you
+  use one of Ollama's cloud models.
 - **Made for Indian users:** lakh/crore digit grouping (`12,34,567.00`),
   rupee amounts (`₹2,50,000` is recognised as you type), DD-MM-YYYY dates, and
   Indic text inside formulas.
@@ -129,7 +134,7 @@ docs/           Architecture, security, protocol, building, user guide
 cargo test --workspace                       # Rust: 267 tests incl. property tests
 (cd third_party/teltools && cargo test)      # vendored teltools vs upstream vectors
 cargo clippy --workspace --all-targets       # lint (clean)
-cargo build -p akshara-ffi && (cd app && flutter test)   # Flutter: 47 tests, real core
+cargo build -p akshara-ffi -p office-pdf && (cd app && flutter test)   # Flutter: 47 tests, real core
 (cd app && flutter analyze)                  # Dart analyzer (clean)
 ```
 

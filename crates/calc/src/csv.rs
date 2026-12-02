@@ -142,6 +142,13 @@ fn needs_neutralising(text: &str) -> bool {
 /// numbers are written as displayed. With `sanitize`, text that another
 /// program could mistake for a formula is prefixed with `'`.
 pub fn sheet_to_csv(wb: &Workbook, sheet: usize, delimiter: char, sanitize: bool) -> Result<String> {
+    sheet_to_csv_limited(wb, sheet, delimiter, sanitize, usize::MAX)
+}
+
+/// Like [`sheet_to_csv`], but stops with an [`OdfError::Limit`] error soon
+/// after the text is longer than `max_len` bytes. A few cells far apart are
+/// enough for a very long text.
+pub fn sheet_to_csv_limited(wb: &Workbook, sheet: usize, delimiter: char, sanitize: bool, max_len: usize) -> Result<String> {
     let sh = wb.sheet(sheet)?;
     let mut out = String::new();
     let last_content_row = sh
@@ -154,6 +161,7 @@ pub fn sheet_to_csv(wb: &Workbook, sheet: usize, delimiter: char, sanitize: bool
     };
     for row in 0..=last_row {
         let mut fields: Vec<String> = Vec::new();
+        let mut len = out.len();
         for (addr, cell) in sh.cells_in_rows(row, row) {
             if cell.value == Value::Empty {
                 continue;
@@ -174,10 +182,17 @@ pub fn sheet_to_csv(wb: &Workbook, sheet: usize, delimiter: char, sanitize: bool
                 || text.contains(['"', '\n', '\r'])
                 || text.starts_with(' ')
                 || text.ends_with(' ');
+            len = len.saturating_add(text.len());
+            if len.saturating_add(fields.len()) > max_len {
+                return Err(OdfError::limit("the sheet has too much text"));
+            }
             fields[col] = if quote { format!("\"{}\"", text.replace('"', "\"\"")) } else { text };
         }
         out.push_str(&fields.join(&delimiter.to_string()));
         out.push('\n');
+        if out.len() > max_len {
+            return Err(OdfError::limit("the sheet has too much text"));
+        }
     }
     Ok(out)
 }

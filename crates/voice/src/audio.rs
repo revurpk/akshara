@@ -5,6 +5,14 @@ use crate::{Error, Result};
 /// The sample rate Whisper expects.
 pub const SAMPLE_RATE: u32 = 16_000;
 
+/// Sample rates accepted in WAV files. A low rate would make [`resample`]
+/// return thousands of times more samples than the file has.
+const WAV_RATES: std::ops::RangeInclusive<u32> = 4_000..=384_000;
+
+/// The longest WAV file, in seconds, and the most samples (an hour at 48 kHz).
+const MAX_WAV_SECONDS: usize = 60 * 60;
+const MAX_WAV_SAMPLES: usize = MAX_WAV_SECONDS * 48_000;
+
 /// Converts mono samples from `from` Hz to `to` Hz. Each output sample is the
 /// mean of the input samples it covers when downsampling (a box low-pass,
 /// enough for speech), and a linear interpolation when upsampling.
@@ -33,7 +41,8 @@ pub fn resample(pcm: &[f32], from: u32, to: u32) -> Vec<f32> {
 }
 
 /// Reads a PCM WAV file (8/16/24/32-bit integer or 32-bit float, any channel
-/// count) as mono samples; returns them with the file's sample rate.
+/// count) as mono samples; returns them with the file's sample rate. Refuses
+/// unusual sample rates and more than an hour of sound.
 pub fn read_wav(data: &[u8]) -> Result<(Vec<f32>, u32)> {
     let bad = || Error::new("not a PCM WAV file");
     if data.len() < 12 || &data[0..4] != b"RIFF" || &data[8..12] != b"WAVE" {
@@ -65,6 +74,13 @@ pub fn read_wav(data: &[u8]) -> Result<(Vec<f32>, u32)> {
             let float = format == 3;
             let frame = bytes * channels;
             let body = &data[body..end];
+            if !WAV_RATES.contains(&rate) {
+                return Err(Error::new("the sample rate of the WAV file is not supported"));
+            }
+            // A second more, as files are rarely cut exactly.
+            if body.len() / frame > MAX_WAV_SAMPLES.min((MAX_WAV_SECONDS + 1) * rate as usize) {
+                return Err(Error::new("the WAV file is too long"));
+            }
             let mut out = Vec::with_capacity(body.len() / frame);
             for f in body.chunks_exact(frame) {
                 let mut sum = 0.0f32;
@@ -100,22 +116,36 @@ mod tests {
         assert_eq!(up.len(), 44_100);
     }
 
-    #[test]
-    fn wav_round_trip() {
-        let samples: [i16; 4] = [0, 16_384, -16_384, 32_767];
+    /// A mono WAV file.
+    fn wav(rate: u32, bits: u16, data: &[u8]) -> Vec<u8> {
         let mut w = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
         w.extend(16u32.to_le_bytes());
         w.extend(1u16.to_le_bytes()); // PCM
         w.extend(1u16.to_le_bytes()); // mono
-        w.extend(8_000u32.to_le_bytes());
-        w.extend(16_000u32.to_le_bytes());
-        w.extend(2u16.to_le_bytes());
-        w.extend(16u16.to_le_bytes());
+        w.extend(rate.to_le_bytes());
+        w.extend((rate.saturating_mul(u32::from(bits) / 8)).to_le_bytes());
+        w.extend((bits / 8).to_le_bytes());
+        w.extend(bits.to_le_bytes());
         w.extend(b"data");
-        w.extend(8u32.to_le_bytes());
-        for s in samples {
-            w.extend(s.to_le_bytes());
+        w.extend((data.len() as u32).to_le_bytes());
+        w.extend(data);
+        w
+    }
+
+    #[test]
+    fn small_files_cannot_become_huge() {
+        for rate in [0, 1, 3_999, 384_001, u32::MAX] {
+            assert!(read_wav(&wav(rate, 8, &[128; 1000])).is_err(), "{rate}");
         }
+        let hour = vec![128; (MAX_WAV_SECONDS + 1) * 4_000 + 1];
+        assert!(read_wav(&wav(4_000, 8, &hour)).is_err());
+        assert!(read_wav(&wav(4_000, 8, &hour[1..])).is_ok());
+    }
+
+    #[test]
+    fn wav_round_trip() {
+        let samples: [i16; 4] = [0, 16_384, -16_384, 32_767];
+        let w = wav(8_000, 16, &samples.map(i16::to_le_bytes).concat());
         let (pcm, rate) = read_wav(&w).expect("wav");
         assert_eq!(rate, 8_000);
         assert_eq!(pcm.len(), 4);

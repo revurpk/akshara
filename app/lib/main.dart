@@ -592,6 +592,7 @@ class ShellState extends State<Shell> {
               width: 440,
               child: SafeArea(
                 child: ChatPanel(
+                  folder: folderOf(_current?.path),
                   onNewDocument: (h) {
                     _scaffold.currentState?.closeEndDrawer();
                     adoptDocument(h, DocKind.writer);

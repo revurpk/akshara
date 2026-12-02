@@ -62,7 +62,9 @@ add_dependencies(${BINARY_NAME} flutter_assemble)
 
 # === Akshara Rust core ======================================================
 # Builds libakshara.so with Cargo and bundles it into lib/ next to the app.
-# Set AKSHARA_PREBUILT_LIB to a prebuilt library to skip the Cargo step.
+# So is akshara-pdf, the program that reads PDF files. Set
+# AKSHARA_PREBUILT_LIB to a prebuilt library, with akshara-pdf in the same
+# folder, to skip the Cargo step.
 set(AKSHARA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 if(CMAKE_BUILD_TYPE MATCHES "Debug")
   set(AKSHARA_CARGO_PROFILE "debug")
@@ -77,7 +79,7 @@ else()
   set(AKSHARA_LIB "${AKSHARA_ROOT}/target/${AKSHARA_CARGO_PROFILE}/libakshara.so")
   find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
   add_custom_target(akshara_core ALL
-    COMMAND "${CARGO_EXECUTABLE}" build --locked ${AKSHARA_CARGO_FLAGS} -p akshara-ffi
+    COMMAND "${CARGO_EXECUTABLE}" build --locked ${AKSHARA_CARGO_FLAGS} -p akshara-ffi -p office-pdf
     WORKING_DIRECTORY "${AKSHARA_ROOT}"
     COMMENT "Building the Akshara Rust core (${AKSHARA_CARGO_PROFILE})"
     USES_TERMINAL VERBATIM)
@@ -121,6 +123,9 @@ install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 
+get_filename_component(AKSHARA_LIB_DIR "${AKSHARA_LIB}" DIRECTORY)
+install(PROGRAMS "${AKSHARA_LIB_DIR}/akshara-pdf" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
 install(FILES "${AKSHARA_LIB}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 

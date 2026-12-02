@@ -13,7 +13,7 @@
       Tool                          Needed for            If missing
       ----------------------------  --------------------  ---------------------------------
       Visual Studio 2022 C++ tools  Rust + Flutter build  error (or -InstallVsBuildTools)
-      Rust (MSVC, >= 1.85)          the core library      rustup, per user (~\.cargo)
+      Rust (MSVC, >= 1.92)          the core library      rustup, per user (~\.cargo)
       Git                           the Flutter tool      MinGit, into -ToolsDir
       Flutter (Dart >= 3.14)        the app               Flutter stable, into -ToolsDir
       Inno Setup 6                  the setup .exe        per-user install, into -ToolsDir
@@ -76,7 +76,7 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is much faster wi
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$MinRust = [version]'1.85.0'
+$MinRust = [version]'1.92.0'
 $MinDart = [version]'3.14.0'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $DownloadDir = Join-Path $ToolsDir 'downloads'
@@ -427,7 +427,7 @@ try {
         Push-Location $RepoRoot
         try {
             Invoke-Native 'cargo' @('test', '--workspace')
-            Invoke-Native 'cargo' @('build', '-p', 'akshara-ffi')
+            Invoke-Native 'cargo' @('build', '-p', 'akshara-ffi', '-p', 'office-pdf')
         } finally { Pop-Location }
         Invoke-Native 'flutter.bat' @('test')
     }
@@ -436,7 +436,7 @@ try {
     Invoke-Native 'flutter.bat' @('build', 'windows', '--release')
 } finally { Pop-Location }
 
-foreach ($f in @('akshara.exe', 'akshara.dll', 'flutter_windows.dll')) {
+foreach ($f in @('akshara.exe', 'akshara.dll', 'akshara-pdf.exe', 'flutter_windows.dll')) {
     if (-not (Test-Path (Join-Path $releaseDir $f))) { throw "Build output is missing $f in $releaseDir." }
 }
 

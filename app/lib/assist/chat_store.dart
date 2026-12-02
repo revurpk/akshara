@@ -2,7 +2,8 @@
 // answer, and ChatStore keeps the list, the open chat and the saved copies.
 //
 // Every chat is saved as its own file, <settings>/chats/<id>.json, when a
-// message is sent, an answer ends or the chat is renamed. Saving can be
+// message is sent, an answer ends or the chat is renamed. The text of attached
+// files is saved too, but not their pictures and audio. Saving can be
 // turned off (AssistSettings.saveChats); chats then live in memory only.
 
 import 'dart:async';
@@ -17,13 +18,62 @@ import '../core/native.dart';
 import '../core/paths.dart';
 import '../l10n/l10n.dart';
 import 'assist_settings.dart';
+import 'chat_files.dart';
+import 'summary.dart';
+
+String chatTooLong() => t('The chat with its files is too long. Start a new chat or use smaller files.');
 
 class ChatMessage {
-  ChatMessage(this.role, this.text, {this.error});
+  ChatMessage(this.role, this.text, {this.error, this.files = const [], this.aside = false});
+
+  /// Reads a saved message; throws if it is not one.
+  factory ChatMessage._fromJson(Map<String, dynamic> data) {
+    final role = data['role'] as String;
+    if (role != 'user' && role != 'assistant') throw const FormatException('unknown role');
+    final files = (data['files'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>();
+    return ChatMessage(role, data['text'] as String, error: data['error'] as String?, files: files.map(ChatFile.fromJson).toList(), aside: data['aside'] == true)
+      ..thinking = data['thinking'] as String? ?? ''
+      ..tokens = data['tokens'] as int?
+      ..context = data['context'] as int?
+      ..cutOff = data['cut_off'] == true;
+  }
 
   final String role; // 'user' or 'assistant'
   String text;
   String? error;
+
+  /// Files sent with a message.
+  final List<ChatFile> files;
+
+  /// Plain text that is only for the user. It is not sent to the model:
+  /// the text of a long PDF file would push everything else out of the
+  /// context.
+  final bool aside;
+
+  /// What the model thought before its answer. It is not sent again.
+  String thinking = '';
+
+  /// How many tokens the chat had with this answer, and the size of the
+  /// context it was written with, if Ollama said so.
+  int? tokens;
+  int? context;
+
+  /// Whether the answer ended early, at its longest length or a full context.
+  bool cutOff = false;
+
+  bool get isEmpty => text.isEmpty && thinking.isEmpty && error == null;
+
+  Map<String, dynamic> _toJson() => {
+        'role': role,
+        'text': text,
+        'error': ?error,
+        if (files.isNotEmpty) 'files': [for (final f in files) f.toJson()],
+        if (thinking.isNotEmpty) 'thinking': thinking,
+        'tokens': ?tokens,
+        'context': ?context,
+        if (cutOff) 'cut_off': true,
+        if (aside) 'aside': true,
+      };
 }
 
 /// One conversation. Change it through [ChatStore].
@@ -48,11 +98,24 @@ class ChatSession {
   int revision = 0;
 
   String? _title;
+  bool _deleted = false;
   int? _job;
   Timer? _poll;
 
+  /// A message that was taken back because it did not fit into the context,
+  /// and why. The chat panel shows both and then removes them.
+  ({String text, String reason})? returned;
+
   /// Whether an answer is being written.
   bool get busy => _job != null;
+
+  /// The last answer whose use of the context is known.
+  ChatMessage? get measured {
+    for (final m in messages.reversed) {
+      if (m.tokens != null) return m;
+    }
+    return null;
+  }
 
   /// The name given by the user, or else the first line of the first message.
   String get title {
@@ -75,7 +138,7 @@ class ChatSession {
         'updated': updated.millisecondsSinceEpoch,
         'messages': [
           for (final m in messages)
-            if (m.text.isNotEmpty || m.error != null) {'role': m.role, 'text': m.text, 'error': ?m.error},
+            if (!m.isEmpty) m._toJson(),
         ],
       };
 
@@ -85,9 +148,7 @@ class ChatSession {
     final title = data['title'] as String?;
     chat._title = title == null || title.trim().isEmpty ? null : _shorten(title);
     for (final m in (data['messages'] as List<dynamic>).cast<Map<String, dynamic>>()) {
-      final role = m['role'] as String;
-      if (role != 'user' && role != 'assistant') throw const FormatException('unknown role');
-      chat.messages.add(ChatMessage(role, m['text'] as String, error: m['error'] as String?));
+      chat.messages.add(ChatMessage._fromJson(m));
     }
     if (chat.messages.isEmpty) throw const FormatException('empty chat');
     return chat;
@@ -101,7 +162,7 @@ class ChatSession {
       core({'op': 'ai.cancel', 'job': job});
     } catch (_) {}
     _finish();
-    if (messages.last.text.isEmpty && messages.last.error == null) messages.removeLast();
+    if (messages.last.isEmpty) messages.removeLast();
     revision++;
   }
 
@@ -226,6 +287,7 @@ class ChatStore extends ChangeNotifier {
       _deleteFile(File('${file.path}.tmp'));
       _deleteFile(file);
       _sessions.remove(chat);
+      chat._deleted = true;
       if (identical(chat, _current)) _current = ChatSession._create();
     } finally {
       notifyListeners();
@@ -249,6 +311,7 @@ class ChatStore extends ChangeNotifier {
       failed ??= e;
     }
     _saveError = null;
+    forgetPdfWork();
     notifyListeners();
     if (failed != null) throw failed;
   }
@@ -292,44 +355,82 @@ class ChatStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Sends a message in the open chat.
-  void send(String text) {
-    final chat = _current;
+  /// Sends a message with its files in [chat], by default the open one.
+  /// Returns why it could not be sent, or null; other problems, such as
+  /// Ollama not running, become part of the chat.
+  String? send(String text, {List<ChatFile> files = const [], ChatSession? chat}) {
+    final to = chat ?? _current;
     final s = AssistSettings.instance;
-    if (chat.busy || text.trim().isEmpty) return;
-    if (!_sessions.contains(chat)) _sessions.add(chat);
-    chat.messages.add(ChatMessage('user', text.trim()));
-    final history = [
-      for (final m in chat.messages)
-        if (m.error == null && m.text.isNotEmpty) {'role': m.role, 'content': m.text},
-    ];
+    if (to.busy || to._deleted || text.trim().isEmpty) return null;
+    final message = ChatMessage('user', text.trim(), files: files);
     final reply = ChatMessage('assistant', '');
-    chat.messages.add(reply);
     final model = s.aiModel;
     if (model == null) {
       reply.error = t('Choose a model in Voice and AI settings first.');
     } else {
+      final history = [
+        for (final m in [...to.messages, message])
+          if (m.error == null && m.text.isNotEmpty && !m.aside)
+            {
+              'role': m.role,
+              'content': m.text,
+              if (m.files.isNotEmpty) 'files': [for (final f in m.files) f.request],
+            },
+      ];
       try {
-        final r = core({'op': 'ai.chat', 'url': s.aiUrl, 'model': model, 'messages': history}) as Map<String, dynamic>;
-        chat._job = r['job'] as int;
-        chat._poll = Timer.periodic(const Duration(milliseconds: 120), (_) => _tick(chat, reply));
+        final r = core({
+          'op': 'ai.chat', 'url': s.aiUrl, 'model': model, 'messages': history, //
+          'options': s.aiOptions, 'allow_cloud': s.aiModelIsCloud,
+          // A model would make up what Ollama leaves out of a file.
+          'whole': history.any((m) => m.containsKey('files')),
+        }) as Map<String, dynamic>;
+        to._job = r['job'] as int;
+        to._poll = Timer.periodic(const Duration(milliseconds: 120), (_) => _tick(to, reply));
       } on CoreError catch (e) {
+        // Kept out of the chat, where it would make every later message
+        // fail too.
+        if (e.kind == 'limit') return chatTooLong();
         reply.error = e.message;
       }
     }
+    if (!_sessions.contains(to)) _sessions.add(to);
+    to.messages.addAll([message, reply]);
+    _changed(to);
+    return null;
+  }
+
+  /// Adds a request and its result, which did not come from [send].
+  /// See [ChatMessage.aside].
+  void addResult(ChatSession chat, String request, String result, {required bool aside, bool cutOff = false}) {
+    if (chat._deleted) return;
+    if (!_sessions.contains(chat)) _sessions.add(chat);
+    final messages = [
+      ChatMessage('user', request, aside: aside),
+      ChatMessage('assistant', result, aside: aside)..cutOff = cutOff,
+    ];
+    // An answer that is being written stays the last message.
+    chat.messages.insertAll(chat.busy ? chat.messages.length - 2 : chat.messages.length, messages);
     _changed(chat);
   }
 
   void _tick(ChatSession chat, ChatMessage reply) {
     final job = chat._job;
     if (job == null) return;
-    final before = reply.text.length;
+    final before = reply.text.length + reply.thinking.length;
     try {
       final r = core({'op': 'ai.poll', 'job': job}) as Map<String, dynamic>;
       reply.text = r['text'] as String;
+      reply.thinking = r['thinking'] as String;
       if (r['done'] == true) {
+        reply.tokens = r['tokens'] as int?;
+        reply.context = r['context'] as int?;
+        reply.cutOff = r['cut_off'] as bool;
         reply.error = r['error'] as String?;
         chat._finish();
+        if (r['too_long'] == true) {
+          _takeBack(chat, reply);
+          return;
+        }
       }
     } on CoreError catch (e) {
       reply.error = e.message;
@@ -337,9 +438,32 @@ class ChatStore extends ChangeNotifier {
     }
     if (!chat.busy) {
       _changed(chat);
-    } else if (reply.text.length != before) {
+    } else if (reply.text.length + reply.thinking.length != before) {
       chat.revision++;
       notifyListeners();
+    }
+  }
+
+  /// Removes [reply] and its message. In the chat, the message would make
+  /// every later one fail too.
+  void _takeBack(ChatSession chat, ChatMessage reply) {
+    final at = chat.messages.indexOf(reply);
+    chat.returned = (
+      text: chat.messages[at - 1].text,
+      reason: '${t('This chat with its files does not fit into the context, so it was not answered. Choose fewer pages, set a larger context size in the model parameters, start a new chat, or use Summarise for PDF files.')} (${reply.error})',
+    );
+    chat.messages.removeRange(at - 1, at + 1);
+    if (chat.messages.isEmpty) {
+      _sessions.remove(chat);
+      try {
+        _deleteFile(_file(chat));
+      } on FileSystemException catch (e) {
+        _saveError = e.osError?.message ?? e.message;
+      }
+      chat.revision++;
+      notifyListeners();
+    } else {
+      _changed(chat);
     }
   }
 

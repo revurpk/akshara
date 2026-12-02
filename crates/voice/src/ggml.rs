@@ -106,8 +106,8 @@ pub(crate) fn read(r: impl Read, len: u64) -> Result<ModelFile> {
         && hp.n_text_ctx >= 8
         && hp.n_audio_head > 0
         && hp.n_text_head > 0
-        && hp.n_audio_state % hp.n_audio_head == 0
-        && hp.n_text_state % hp.n_text_head == 0
+        && hp.n_audio_state.is_multiple_of(hp.n_audio_head)
+        && hp.n_text_state.is_multiple_of(hp.n_text_head)
         && hp.n_audio_state == hp.n_text_state
         && (hp.n_mels == 80 || hp.n_mels == 128)
         && hp.n_audio_layer <= 64
@@ -122,7 +122,7 @@ pub(crate) fn read(r: impl Read, len: u64) -> Result<ModelFile> {
         return Err(Error::new("unsupported mel filter bank in the model file"));
     }
     let raw = i.bytes((n_mel * n_fft * 4) as u64)?;
-    let filters = raw.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let filters = raw.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
 
     let n_words = i.count(hp.n_vocab as u32)?;
     let mut vocab = Vec::with_capacity(n_words);

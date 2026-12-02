@@ -15,7 +15,7 @@ void main() {
     }
     // Each of these variables has a full path. Check new ones before adding
     // them here.
-    expect(calls, unorderedEquals(['programs.dart: opener', 'programs.dart: program']));
+    expect(calls, unorderedEquals(['programs.dart: opener', 'programs.dart: program', 'chat_files.dart: program']));
   });
 
   test('the system opens files with its own program', () {

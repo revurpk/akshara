@@ -204,7 +204,8 @@ color`, the text block centred on `y`), `image` (`x y w h id`) and `rotate`
 | op | arguments | result |
 |---|---|---|
 | `new_markdown` | `text` | `{doc, …}`: a new Writer document |
-| `writer.insert_markdown` | `doc, at, text` | `{blocks}`: blocks inserted before block `at`, as one undo step |
+| `new_text` | `text` | `{doc, …}`: a new Writer document with a paragraph for each line of plain text |
+| `writer.insert_markdown` | `doc, at, text, plain?` (default false; true: plain text, as for `new_text`) | `{blocks}`: blocks inserted before block `at`, as one undo step |
 
 `open` also reads `.md` / `.markdown` files as Writer documents. Supported:
 ATX and setext headings, paragraphs, nested bulleted, numbered and task
@@ -222,7 +223,7 @@ fences become diagrams.
 | `voice.status` | `session` | `{state: "recording", level, seconds}`, `{state: "transcribing"}`, `{state: "done", text, language}` or `{state: "error", error}`; finished sessions are reported once |
 | `voice.stop` | `session` | stops recording and starts recognition |
 | `voice.cancel` | `session` | discards the session |
-| `voice.transcribe_file` | `model, path, language?` | `{session}` for a PCM WAV file (≤ 512 MiB) |
+| `voice.transcribe_file` | `model, path, language?` | `{session}` for a PCM WAV file (≤ 512 MiB, an hour and 172.8 million samples per channel; 4 to 384 kHz) |
 
 Model files are whisper.cpp `ggml-*.bin` files. Only one dictation records
 at a time; starting another cancels the previous one.
@@ -231,10 +232,31 @@ at a time; starting another cancels the previous one.
 
 | op | arguments | result |
 |---|---|---|
-| `ai.models` | `url?` (default `http://127.0.0.1:11434`) | `{url, models: [{name, size, parameters?}]}` |
-| `ai.chat` | `url?, model, messages: [{role, content}], document?` (default true: adds the Markdown document prompt) | `{job}` |
-| `ai.poll` | `job` | `{text, done, error}`: the reply so far; a finished job is reported once |
+| `ai.models` | `url?` (default `http://127.0.0.1:11434`) | `{url, models: [{name, size, parameters?, cloud}]}`; `cloud`: Ollama passes chats on to the internet |
+| `ai.model_info` | `url?, model` | `{context_length, thinking, vision, audio, cloud, num_ctx}` (`num_ctx`: the context size that comes with the model); `null` where Ollama does not say |
+| `ai.chat` | `url?, model, messages: [{role, content, files?}], options?, document?` (default true: adds the Markdown document prompt)`, whole?` (default false; true: the job fails with `too_long` if the messages do not fit into the context, instead of some being left out; Ollama before 0.12.6 ignores it)`, allow_cloud?` (default false: the job fails, before anything is sent, if the model runs on the internet or Ollama cannot say) | `{job}` |
+| `ai.ocr` | `url?, model, picture` (base64)`, allow_cloud?` (as above) | `{job}`: copies the text in the picture of a page, without thinking or randomness. An answer without text does not mean that the page is empty: the model may not be able to read it. The context (16,384 tokens) and the longest answer (8,192) are only set if the model does not set them |
+| `ai.summary` | `url?, model, of` (`document`, `part`, `some_parts` or `all_parts`: summaries of some or all parts)`, text, words` (at most)`, request?` (what the user wrote)`, options?, allow_cloud?` (as above) | `{job}`: summarises the text. Nothing is left out of it: the job fails if it does not fit into the context (`too_long`), or if Ollama is older than 0.12.6 |
+| `ai.poll` | `job` | `{text, thinking, done, error, tokens, context, cut_off, complete, too_long}` (`complete`: Ollama said that the reply has ended, so it was not interrupted; `too_long`: the error is that the messages do not fit): the reply so far; a finished job is reported once |
 | `ai.cancel` | `job` | stops the request |
+
+`files` are `[{name, text, media?}]`; `media` are base64 pictures (PNG,
+JPEG) or audio (WAV, MP3). Each file is put in front of the message as a
+`<file name="…">` block, and its media go to Ollama's `images`. A request may
+have 4 MiB of text and 32 MiB of base64 (`limit` error). `options` are
+`think` (`off on low medium high max`, left out for models that cannot
+think), `temperature`, `num_ctx`, `num_predict`, `top_p`, `top_k`,
+`repeat_penalty` and `seed`; missing or `null` ones are left to the model,
+and values out of range are `invalid`. When a job is done, `tokens` counts
+the conversation and the reply, `context` is the size of the context (as
+reported by Ollama's `/api/ps`, if possible), and `cut_off` says that the
+reply reached its longest length or the end of the context. Unknown numbers
+are `null`.
+
+| op | arguments | result |
+|---|---|---|
+| `file_text` | `path` | `{text}`: the text of any document that can be opened, of PowerPoint files (`.pptx`), or of a text file, without pictures; at most 1 MiB |
+| `svg_to_png` | `path, max_side?` (1536) | base64 PNG of an SVG file on white |
 
 Non-loopback URLs fail with an `invalid` error before any connection is
 made; an unreachable server gives an `io` error ("Ollama is not running on

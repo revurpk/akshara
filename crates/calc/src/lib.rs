@@ -39,7 +39,7 @@ mod xlsx;
 mod workbook;
 
 pub use address::{col_name, parse_col, CellAddr, Range, MAX_COLS, MAX_ROWS};
-pub use csv::{load_csv, sheet_to_csv};
+pub use csv::{load_csv, sheet_to_csv, sheet_to_csv_limited};
 pub use format::NumberFormat;
 pub use ods::{load_ods, save_ods};
 pub use xlsx::{load_xlsx, save_xlsx};

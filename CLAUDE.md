@@ -1,7 +1,7 @@
 # Akshara Office: project notes
 
 - Rust workspace (crates/odf, writer, calc, draw, math, indic, voice, ai,
-  release, ffi; tools/icongen, tools/fatlib) and a Flutter app in app/. crates/draw
+  pdf, release, ffi; tools/icongen, tools/fatlib) and a Flutter app in app/. crates/draw
   holds Impress/Draw shapes, pictures, the Mermaid engine and ODP/ODG I/O;
   crates/voice is offline Whisper speech-to-text (whisper.cpp ggml model
   files, cpal microphone capture); crates/ai is the Ollama client.
@@ -15,7 +15,7 @@
 - License: Apache-2.0 (Cargo `license.workspace`), fonts are SIL OFL.
 - Check everything with:
   `cargo test --workspace && cargo clippy --workspace --all-targets`
-  `cargo build -p akshara-ffi && (cd app && flutter analyze && flutter test)`
+  `cargo build -p akshara-ffi -p office-pdf && (cd app && flutter analyze && flutter test)`
 - Core crates forbid `unsafe`; only crates/ffi/src/lib.rs may use it.
 - third_party/teltools is vendored upstream code (excluded from the
   workspace): keep changes minimal, list them in PATCHES.md, and run
@@ -40,6 +40,10 @@
 - Start programs only through app/lib/core/programs.dart, by full path, and
   load libraries only by full path (system libraries excepted): a name alone
   can be a file in the current folder, next to a downloaded document.
+- PDF files are only read by the program akshara-pdf (crates/pdf), which has
+  a memory limit, for the same reason; never link office-pdf into the app.
+  It comes with the desktop packages; phones refuse PDF files. On macOS
+  packaging/macos/add-pdf-reader.sh must add it before the last signing.
 - Linux builds need the ALSA development files (`libasound2-dev`) for
   microphone capture. Real-model voice test: set AKSHARA_WHISPER_MODEL and
   AKSHARA_WHISPER_WAV (e.g. whisper.cpp's ggml-tiny.bin and jfk.wav).

@@ -20,6 +20,7 @@ import '../assist/voice_button.dart';
 import '../core/document.dart';
 import '../core/file_dialog.dart';
 import '../core/native.dart';
+import '../core/paths.dart';
 import '../core/translit.dart';
 import '../draw/mermaid_dialog.dart';
 import '../draw/shape_editor.dart';
@@ -1097,9 +1098,9 @@ class WriterPageState extends State<WriterPage> {
   }
 
   /// Inserts a chat answer (Markdown) after the current paragraph.
-  void _insertMarkdown(String markdown) {
+  void _insertAnswer(String text, {required bool plain}) {
     final at = _insertAt;
-    _call('writer.insert_markdown', {'at': at, 'text': markdown});
+    _call('writer.insert_markdown', {'at': at, 'text': text, 'plain': plain});
     _reload(focus: ParaRef(at));
   }
 
@@ -1632,8 +1633,9 @@ class WriterPageState extends State<WriterPage> {
                   SizedBox(
                     width: 380,
                     child: ChatPanel(
+                      folder: folderOf(widget.doc.path),
                       onNewDocument: (h) => widget.onNewDocument != null ? widget.onNewDocument!(h) : core({'op': 'close', 'doc': h}),
-                      onInsert: _insertMarkdown,
+                      onInsert: _insertAnswer,
                       onClose: () => setState(() => _showChat = false),
                     ),
                   ),

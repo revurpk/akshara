@@ -19,6 +19,12 @@ pub fn from_plain_text(bytes: &[u8], limits: &Limits) -> Result<Document> {
         Ok(t) => t.to_owned(),
         Err(_) => bytes.iter().map(|b| char::from(*b)).collect(), // Latin-1 fallback
     };
+    Ok(Document::from_blocks(plain_text_blocks(&text, limits)?))
+}
+
+/// Converts plain text to blocks: one paragraph per line. A form feed on a
+/// line of its own is a page break.
+pub fn plain_text_blocks(text: &str, limits: &Limits) -> Result<Vec<Block>> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut blocks = Vec::new();
     for line in text.split('\n') {
@@ -35,7 +41,7 @@ pub fn from_plain_text(bytes: &[u8], limits: &Limits) -> Result<Document> {
     if text.ends_with('\n') && blocks.len() > 1 {
         blocks.pop();
     }
-    Ok(Document::from_blocks(blocks))
+    Ok(blocks)
 }
 
 fn escape(s: &str) -> String {
@@ -327,6 +333,16 @@ fn md_runs(p: &Paragraph) -> String {
 
 /// Exports the document as CommonMark-flavoured Markdown.
 pub fn to_markdown(doc: &Document) -> String {
+    markdown(doc, true)
+}
+
+/// Like [`to_markdown`], but with only the text of pictures and drawings
+/// instead of their (long) data.
+pub fn to_markdown_text(doc: &Document) -> String {
+    markdown(doc, false)
+}
+
+fn markdown(doc: &Document, pictures: bool) -> String {
     let mut out = String::new();
     let mut counters = [0usize; 10];
     for block in doc.blocks() {
@@ -376,9 +392,18 @@ pub fn to_markdown(doc: &Document) -> String {
             Block::PageBreak => out.push_str("\n---\n\n"),
             Block::Image(p) => {
                 let alt = p.description.replace(['[', ']', '\n'], " ");
-                out.push_str(&format!("![{alt}]({})\n\n", p.image.data_url()));
+                if pictures {
+                    out.push_str(&format!("![{alt}]({})\n\n", p.image.data_url()));
+                } else {
+                    out.push_str(&format!("[Picture: {alt}]\n\n"));
+                }
             }
             Block::Diagram(d) => out.push_str(&format!("```mermaid\n{}\n```\n\n", d.source.trim_end().replace("```", "'''"))),
+            Block::Drawing(c) if !pictures => {
+                for s in c.shapes.iter().filter(|s| !s.text.is_empty()) {
+                    out.push_str(&format!("{}\n\n", s.text));
+                }
+            }
             Block::Drawing(c) => {
                 let svg = canvas_figure(c).to_svg(None);
                 out.push_str(&format!("![Drawing](data:image/svg+xml;base64,{})\n\n", office_draw::image::base64(svg.as_bytes())));
@@ -405,6 +430,16 @@ mod tests {
         assert_eq!(doc.plain_text(), "café");
         let limits = Limits { max_blocks: 2, ..Limits::default() };
         assert!(from_plain_text(b"a\nb\nc", &limits).is_err());
+    }
+
+    #[test]
+    fn markdown_text_has_no_picture_data() {
+        let mut shape = office_draw::Shape::new(office_draw::ShapeKind::Rect, 0.0, 0.0, 50.0, 20.0);
+        shape.text = "Start here".into();
+        let canvas = Canvas { width: 100.0, height: 50.0, align: Align::Left, shapes: vec![shape] };
+        let doc = Document::from_blocks(vec![Block::Drawing(canvas)]);
+        assert!(to_markdown(&doc).contains("base64"));
+        assert_eq!(to_markdown_text(&doc).trim(), "Start here");
     }
 
     #[test]

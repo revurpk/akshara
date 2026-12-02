@@ -20,6 +20,7 @@
 
 pub mod api;
 pub mod assist;
+mod file_text;
 
 pub use api::handle;
 

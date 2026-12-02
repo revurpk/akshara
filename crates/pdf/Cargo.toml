@@ -1,0 +1,21 @@
+[package]
+name = "office-pdf"
+description = "Reads PDF files page by page, as text or pictures, for Akshara's AI chat, in a process of its own."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "akshara-pdf"
+path = "src/main.rs"
+
+[dependencies]
+# Limits the memory of the program.
+cap = "0.1.2"
+office-odf.workspace = true
+# Pure Rust. Its "unsafe" feature stays off.
+hayro = "0.9"
+
+[lints]
+workspace = true

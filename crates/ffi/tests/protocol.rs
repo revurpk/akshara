@@ -478,6 +478,28 @@ fn mermaid_preview_is_stateless_and_total() {
 }
 
 #[test]
+fn plain_text_stays_as_it_is() {
+    let text = "# one\n1. *two*\n\n| a | b |\n|---|---|";
+    let runs = |doc: &Value| -> Vec<String> {
+        let blocks = ok(json!({"op": "writer.get", "doc": doc}))["blocks"].clone();
+        blocks.as_array().expect("blocks").iter().map(|b| b["runs"][0]["text"].as_str().unwrap_or("").to_string()).collect()
+    };
+    let doc = ok(json!({"op": "new_text", "text": text}))["doc"].clone();
+    assert_eq!(runs(&doc), ["# one", "1. *two*", "", "| a | b |", "|---|---|"]);
+    assert_eq!(ok(json!({"op": "writer.insert_markdown", "doc": doc, "at": 1, "text": text, "plain": true})), json!({"blocks": 5}));
+    assert_eq!(runs(&doc)[..3], ["# one", "# one", "1. *two*"]);
+    ok(json!({"op": "undo", "doc": doc}));
+    assert_eq!(runs(&doc).len(), 5);
+    ok(json!({"op": "close", "doc": doc}));
+    assert_eq!(err_kind(json!({"op": "ai.ocr", "url": "http://example.com", "model": "m", "picture": ""})), "invalid");
+    assert_eq!(err_kind(json!({"op": "ai.ocr", "model": "m"})), "invalid");
+    let summary = |of: &str, url: &str, text: String| err_kind(json!({"op": "ai.summary", "url": url, "model": "m", "of": of, "words": 100, "text": text}));
+    assert_eq!(summary("poem", "http://127.0.0.1:1", String::new()), "invalid");
+    assert_eq!(summary("part", "http://example.com", String::new()), "invalid");
+    assert_eq!(summary("part", "http://127.0.0.1:1", "x".repeat((4 << 20) + 1)), "limit");
+}
+
+#[test]
 fn markdown_documents() {
     let md = "# Plan\n\nIntro with **bold**.\n\n- one\n- two\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```mermaid\ngraph LR; A-->B\n```\n";
     let doc = ok(json!({"op": "new_markdown", "text": md}))["doc"].clone();
@@ -509,9 +531,26 @@ fn ai_chat_with_a_local_server() {
     assert_eq!(err_kind(json!({"op": "ai.models", "url": "http://10.0.0.1:11434"})), "invalid");
     assert_eq!(err_kind(json!({"op": "ai.chat", "url": "https://localhost", "model": "m", "messages": []})), "invalid");
 
+    for options in [json!({"temperature": 9}), json!({"num_ctx": 1.5}), json!({"think": "maybe"}), json!([])] {
+        assert_eq!(err_kind(json!({"op": "ai.chat", "model": "m", "messages": [], "options": options})), "invalid");
+    }
+    let long = "x".repeat(5 << 20);
+    let message = json!({"role": "user", "content": "x", "files": [{"name": "a", "text": long}]});
+    assert_eq!(err_kind(json!({"op": "ai.chat", "model": "m", "messages": [message]})), "limit");
+
+    let message = json!({"role": "user", "content": "x", "files": [{"name": "a", "text": "", "media": ["A".repeat(33 << 20)]}]});
+    assert_eq!(err_kind(json!({"op": "ai.chat", "model": "m", "messages": [message]})), "limit");
+
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://127.0.0.1:{}", l.local_addr().expect("addr").port());
     std::thread::spawn(move || {
+        // First the list of models is asked for, to see where the model runs.
+        let (s, _) = l.accept().expect("accept");
+        let mut head = BufReader::new(&s).lines().map(|l| l.expect("header"));
+        assert!(head.next().is_some_and(|l| l.starts_with("GET /api/tags ")));
+        assert!(head.any(|l| l.is_empty()));
+        (&s).write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").expect("write");
+        drop(s);
         let (s, _) = l.accept().expect("accept");
         let mut r = BufReader::new(s.try_clone().expect("clone"));
         let mut len = 0;
@@ -529,11 +568,19 @@ fn ai_chat_with_a_local_server() {
         r.read_exact(&mut body).expect("body");
         let body = String::from_utf8_lossy(&body);
         assert!(body.contains("Markdown"), "the document prompt is sent: {body}");
-        let reply = "{\"message\":{\"content\":\"# Letter\\n\\nDear\"}}\n{\"message\":{\"content\":\" Sir\"},\"done\":true}\n";
+        let v: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(v["messages"][1]["content"], json!("<file name=\"a.txt\">\nnotes\n</file>\n\n<file name=\"b.png\">\n(media 1 of this message)\nA picture.\n</file>\n\nwrite a letter from @a.txt"));
+        assert_eq!(v["messages"][1]["images"], json!(["aGk="]));
+        assert_eq!(v["options"], json!({"num_ctx": 8192}));
+        let reply = "{\"message\":{\"thinking\":\"Hmm\"}}\n{\"message\":{\"content\":\"# Letter\\n\\nDear\"}}\n{\"message\":{\"content\":\" Sir\"},\"done\":true,\"done_reason\":\"stop\",\"prompt_eval_count\":90,\"eval_count\":10}\n";
         let out = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{reply}", reply.len());
         (&s).write_all(out.as_bytes()).expect("write");
     });
-    let job = ok(json!({"op": "ai.chat", "url": url, "model": "m", "messages": [{"role": "user", "content": "write a letter"}]}))["job"].clone();
+    let message = json!({"role": "user", "content": "write a letter from @a.txt", "files": [
+        {"name": "a.txt", "text": "notes\n"}, {"name": "b.png", "text": "A picture.", "media": ["aGk="]},
+    ]});
+    let options = json!({"num_ctx": 8192, "temperature": null});
+    let job = ok(json!({"op": "ai.chat", "url": url, "model": "m", "messages": [message], "options": options}))["job"].clone();
     let mut last = Value::Null;
     for _ in 0..500 {
         last = ok(json!({"op": "ai.poll", "job": job}));
@@ -545,8 +592,52 @@ fn ai_chat_with_a_local_server() {
     assert_eq!(last["done"], json!(true), "{last}");
     assert_eq!(last["error"], Value::Null);
     assert_eq!(last["text"], json!("# Letter\n\nDear Sir"));
+    assert_eq!(last["thinking"], json!("Hmm"));
+    // The server is gone, so only the requested context size is known.
+    assert_eq!((&last["tokens"], &last["context"], &last["cut_off"]), (&json!(100), &json!(8192), &json!(false)));
     // A finished job is forgotten after it is reported.
     assert_eq!(err_kind(json!({"op": "ai.poll", "job": job})), "invalid");
+}
+
+#[test]
+fn the_text_of_files_can_be_read() {
+    let text = |path: &str| ok(json!({"op": "file_text", "path": path}))["text"].as_str().expect("text").to_owned();
+
+    let odt = temp("text.odt");
+    let doc = ok(json!({"op": "new_markdown", "text": "# నివేదిక\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"}))["doc"].clone();
+    ok(json!({"op": "save", "doc": doc, "path": odt}));
+    ok(json!({"op": "close", "doc": doc}));
+    let found = text(&odt);
+    assert!(found.contains("# నివేదిక") && found.contains("| 1 | 2 |"), "{found}");
+
+    let ods = temp("text.ods");
+    let doc = ok(json!({"op": "new", "kind": "calc"}))["doc"].clone();
+    ok(json!({"op": "calc.set_input", "doc": doc, "sheet": 0, "cell": "A1", "text": "-x"}));
+    ok(json!({"op": "calc.set_input", "doc": doc, "sheet": 0, "cell": "B1", "text": "=1+2"}));
+    ok(json!({"op": "save", "doc": doc, "path": ods}));
+    ok(json!({"op": "close", "doc": doc}));
+    let found = text(&ods);
+    assert!(found.starts_with("## ") && found.contains("\n-x,3\n"), "{found}");
+
+    let code = temp("script.py");
+    std::fs::write(&code, "print('hi')\n").expect("write");
+    assert_eq!(text(&code), "print('hi')\n");
+
+    let svg = temp("drawing.svg");
+    std::fs::write(&svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"/>").expect("write");
+    assert!(ok(json!({"op": "svg_to_png", "path": svg})).as_str().expect("base64").starts_with("iVBORw0KGgo"));
+    assert_eq!(err_kind(json!({"op": "svg_to_png", "path": code})), "unsupported");
+
+    let kind = |name: &str, data: &[u8]| {
+        let path = temp(name);
+        std::fs::write(&path, data).expect("write");
+        err_kind(json!({"op": "file_text", "path": path}))
+    };
+    assert_eq!(kind("empty.txt", b" \n"), "invalid");
+    assert_eq!(kind("picture.png", b"\x89PNG\r\n\x1a\n\0"), "unsupported");
+    assert_eq!(kind("long.txt", &vec![b'x'; (1 << 20) + 1]), "limit");
+    assert_eq!(err_kind(json!({"op": "file_text", "path": temp("missing.txt")})), "io");
+    assert_eq!(err_kind(json!({"op": "file_text", "path": std::env::temp_dir()})), "invalid");
 }
 
 #[test]

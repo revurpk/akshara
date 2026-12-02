@@ -36,6 +36,9 @@ String documentsDirectory() {
   return dir;
 }
 
+/// The folder of the file at [path].
+String? folderOf(String? path) => path == null ? null : File(path).absolute.parent.path;
+
 /// Overrides [settingsDirectory] (used by tests so they never touch the
 /// user's real settings).
 String? settingsDirectoryOverride;

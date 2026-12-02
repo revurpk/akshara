@@ -6,8 +6,8 @@ package installs for the current user only.
 ## Linux
 
 ```bash
-tar xzf akshara-0.3.9-linux-x64.tar.gz
-cd akshara-0.3.9-linux-x64
+tar xzf akshara-0.3.10-linux-x64.tar.gz
+cd akshara-0.3.10-linux-x64
 ./install.sh
 ```
 
@@ -22,28 +22,32 @@ desktop distributions).
 
 ## Windows
 
-Run `akshara-0.3.9-windows-x64-setup.exe`. It installs into
+Run `akshara-0.3.10-windows-x64-setup.exe`. It installs into
 `%LOCALAPPDATA%\Programs\Akshara` without a UAC prompt, creates Start menu
 and (optionally) desktop shortcuts, and can register Akshara for OpenDocument
 files for your account only. Uninstall it from *Settings → Apps*.
 
-Alternatively, unzip `akshara-0.3.9-windows-x64-portable.zip` anywhere and run
+Alternatively, unzip `akshara-0.3.10-windows-x64-portable.zip` anywhere and run
 `akshara.exe`.
 
 ## macOS
 
-Open `akshara-0.3.9-macos.dmg` and either double-click **Install for me**
+Open `akshara-0.3.10-macos.dmg` and either double-click **Install for me**
 (it copies the app to `~/Applications`), or drag **Akshara.app** to the
 `Applications` folder in your home directory. Builds signed ad hoc must be
 opened once with right-click → *Open*.
 
-The macOS app is sandboxed. Its file browser starts in the app's own
-Documents folder (inside `~/Library/Containers/org.akshara.office`). Opening
-files elsewhere through the system file panel is planned.
+The app in the disk image is **not sandboxed**: it has the same rights as you
+(macOS may still ask before it opens some folders). The build of 0.3.10 checked
+this; earlier versions were made the same way. See
+[building.md](building.md#macos-sandbox) for the reason. If you build an app that
+is sandboxed, its file browser starts in the app's own Documents folder
+(inside `~/Library/Containers/org.akshara.office`) and cannot open files
+elsewhere.
 
 ## Android
 
-Copy the APK for your device (`akshara-0.3.9-android-arm64-v8a.apk` for
+Copy the APK for your device (`akshara-0.3.10-android-arm64-v8a.apk` for
 almost all current phones) and open it. Allow *Install unknown apps* for your file
 manager when asked; no root is needed. Documents are stored in the app's
 storage. The *Shared (Android/data)* folder in the file browser
@@ -72,7 +76,7 @@ and in Finder (file sharing is enabled).
 |---|---|
 | Linux | `~/.config/akshara/settings.json` |
 | Windows | `%APPDATA%\Akshara\settings.json` |
-| macOS | `~/Library/Application Support/Akshara/` (inside the sandbox container) |
+| macOS | `~/Library/Application Support/Akshara/` (inside `~/Library/Containers/org.akshara.office/Data/` if the app is sandboxed, see [macOS](#macos)) |
 | Android / iOS | inside the app's private storage |
 
 The settings file contains only the interface language, the theme, the look

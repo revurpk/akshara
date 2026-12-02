@@ -16,6 +16,7 @@ import '../core/paths.dart';
 import '../l10n/l10n.dart';
 import 'assist_settings.dart';
 import 'chat_store.dart';
+import 'model_parameters.dart';
 import 'system_speech.dart';
 
 enum _State { idle, recording, transcribing }
@@ -371,7 +372,8 @@ class _AssistSettingsDialog extends StatefulWidget {
 class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
   final s = AssistSettings.instance;
   late final _url = TextEditingController(text: s.aiUrl);
-  List<String> _models = const [];
+  // Whether each model is a cloud model, by name.
+  Map<String, bool> _models = const {};
   String? _status;
   bool _checking = false;
   Map<String, dynamic>? _modelInfo;
@@ -437,7 +439,9 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
     });
     try {
       final r = await coreAsync({'op': 'ai.models', 'url': _url.text.trim()}) as Map<String, dynamic>;
-      final models = [for (final m in r['models'] as List<dynamic>) (m as Map<String, dynamic>)['name'] as String];
+      final models = {
+        for (final m in (r['models'] as List<dynamic>).cast<Map<String, dynamic>>()) m['name'] as String: m['cloud'] as bool,
+      };
       s.aiUrl = r['url'] as String;
       if (!mounted) return;
       setState(() {
@@ -446,13 +450,51 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
             ? t('Ollama is running but has no models. Download one, for example: ollama pull llama3.2')
             : t('Connected: {n} models installed.', {'n': models.length});
       });
-      if (models.isNotEmpty && (s.aiModel == null || !models.contains(s.aiModel))) s.aiModel = models.first;
+      final model = s.aiModel;
+      if (models.containsKey(model) && (!models[model]! || s.aiModelIsCloud)) {
+        s.setModel(model, cloud: models[model]!);
+      } else if (models.isNotEmpty) {
+        // Only the user can choose a cloud model, also if the chosen model
+        // has become one.
+        s.setModel(models.keys.where((m) => !models[m]!).firstOrNull, cloud: false);
+      }
     } on CoreError catch (e) {
       if (mounted) setState(() => _status = e.message);
     } finally {
       if (mounted) setState(() => _checking = false);
     }
   }
+
+  Future<void> _chooseModel(String? model) async {
+    if (model == null || model == s.aiModel) return;
+    final cloud = _models[model] ?? false;
+    final message = t(
+      '{model} does not run on this computer. Ollama sends your messages, the earlier messages of the chat and all attached files to a server on the internet.',
+      {'model': model},
+    );
+    if (!cloud || await _agreeToCloud(message)) s.setModel(model, cloud: cloud);
+  }
+
+  Future<void> _chooseOcrModel(String? model) async {
+    // The same model can be chosen again, to agree that it has become a
+    // cloud model.
+    final cloud = _models[model] ?? false;
+    final message = t(
+      '{model} does not run on this computer. Ollama sends pictures of scanned pages to a server on the internet.',
+      {'model': model ?? ''},
+    );
+    if (!cloud || await _agreeToCloud(message)) s.setOcrModel(model, cloud: cloud);
+  }
+
+  Future<bool> _agreeToCloud(String message) async =>
+      await showChoice<bool>(
+        context,
+        icon: const Icon(Icons.cloud_outlined),
+        title: t('Use a cloud model?'),
+        message: message,
+        choices: [DialogChoice(t('Cancel'), false, primary: true), DialogChoice(t('Use cloud model'), true, destructive: true)],
+      ) ==
+      true;
 
   @override
   Widget build(BuildContext context) {
@@ -588,13 +630,54 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
                       Expanded(
                         child: DropdownButton<String>(
                           isExpanded: true,
-                          value: _models.contains(s.aiModel) ? s.aiModel : null,
-                          items: [for (final m in _models) DropdownMenuItem(value: m, child: Text(m))],
-                          onChanged: (v) => s.aiModel = v,
+                          value: _models.containsKey(s.aiModel) ? s.aiModel : null,
+                          items: [
+                            for (final m in _models.entries)
+                              DropdownMenuItem(value: m.key, child: Text(m.value ? t('{model} (cloud)', {'model': m.key}) : m.key)),
+                          ],
+                          onChanged: _chooseModel,
                         ),
                       ),
                     ],
                   ),
+                if (s.aiModelIsCloud)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(cloudWarning(), style: TextStyle(color: theme.colorScheme.error)),
+                  ),
+                if (_models.isNotEmpty)
+                  Row(
+                    children: [
+                      Text(t('Model for scanned pages')),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButton<String?>(
+                          isExpanded: true,
+                          value: s.ocrModel,
+                          items: [
+                            DropdownMenuItem(child: Text(t('Same as for the chat'))),
+                            // Also if it is no longer installed.
+                            for (final m in {..._models.keys, ?s.ocrModel})
+                              DropdownMenuItem(value: m, child: Text(_models[m] ?? false ? t('{model} (cloud)', {'model': m}) : m)),
+                          ],
+                          onChanged: _chooseOcrModel,
+                        ),
+                      ),
+                    ],
+                  ),
+                if (s.ocrModelIsCloud)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(ocrCloudWarning(), style: TextStyle(color: theme.colorScheme.error)),
+                  ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.psychology_outlined, size: 18),
+                    label: Text(t('Model parameters…')),
+                    onPressed: () => showModelParameters(context),
+                  ),
+                ),
                 if (_status != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_status!, style: theme.textTheme.bodySmall)),
               ],
               // Not only while the chat is on, so saved chats can always be

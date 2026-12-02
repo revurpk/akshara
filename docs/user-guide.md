@@ -391,6 +391,166 @@ chat is off until you turn it on.
    and **Insert into document** adds it after the current paragraph of the
    open document (one undo step). **Copy** copies the text.
 
+**Give the model files** by writing `@` and a file name in the message:
+"Summarise @report.odt", "Compare @plan.docx and @"my old plan.odt"". Names
+with spaces need quotes.
+
+- While you type a name, matching files and folders are listed: choose one
+  with the arrow keys and Enter (or Tab), or click it; Esc hides the list.
+  The paper clip picks any file.
+- A name can be a full path, start with `~/` (your home folder), or be
+  looked up in the folder of the open document, then in Documents, then in
+  your home folder. Network paths (`\\server\…`) cannot be used on Windows.
+  If a file is not found, the message is not sent, so you can correct it.
+- The file is read as saved, when you send the message. Save the open
+  document first if the model should see your latest changes.
+
+| File | What the model gets |
+|---|---|
+| Documents, spreadsheets, presentations, drawings and formulas Akshara can open, and `.pptx` | Their text (tables as Markdown, sheets as CSV with the results of formulas); no pictures |
+| Any text file (`.txt`, `.md`, `.csv`, program code…) | The text |
+| PDF | The text, [page by page](#pdf-files-and-scans). A model that can see reads scanned pages first. `@book.pdf#3-7` gives only pages 3 to 7, `@book.pdf#5` only page 5. `@book.pdf:image` or `@book.pdf#5:image` sends pictures of the pages (at most 20) instead, to show layout, charts and formulas |
+| Pictures: PNG, JPEG, GIF, WebP, BMP, SVG (HEIC where the system can read it) | The picture, at most 1536 pixels wide or high, if the model can see (for example `gemma3`) |
+| Audio: WAV, MP3, M4A, OGG, FLAC and others | The sound, if the model can hear. Otherwise a transcript by the Whisper model you chose for [voice input](#voice-input), in its languages. Needs `ffmpeg`, except for PCM WAV files, and MP3 if the model can hear |
+| Video: MP4, MOV, MKV, WebM, AVI and others | Ollama has no video input, so the model gets 8 still pictures spread over the video (if it can see) and the sound, like audio. What happens between the pictures is missed. Needs `ffmpeg` |
+
+Under your message you see what was sent of a PDF, audio or video file. Page
+pictures need much more of the context than text (often a thousand tokens or
+more each), and the text of a long file may not fit either, so choose the
+pages you need and set a large enough context size. All chosen pages go to the
+model in one message.
+
+Other files, such as archives and programs, cannot be read. Akshara does not
+include `ffmpeg`, but uses it if it is installed and on the `PATH`, for
+example with `sudo apt install ffmpeg`. It
+cannot be used on phones, nor by a macOS app that is
+[sandboxed](installing.md#macos), as the one in the disk image is not. Long recordings take a while;
+**Stop** cancels reading and keeps your message.
+
+Limits: 20 files per message, 1 MB of text per file (not for PDF), 512 MB per PDF file and
+20 of its pages as pictures, 20 MB per picture or
+sound sent to the model (about 10 minutes of converted sound), 60 minutes of
+audio or video, and in one chat together 4 MB of text and about 24 MB of
+pictures and sound. Later messages of a chat send its files again, so
+the model still knows them.
+
+**Model parameters** (the head button under the message box, or in *Voice
+and AI settings…*) apply to all chats. Leave a field empty to use the
+default of the model:
+
+- **Thinking:** off, on, or a level for models that have them (such as
+  `gpt-oss`). Not used for models that cannot think. Click *Thinking* above an
+  answer to read the model's thoughts.
+- **Temperature:** lower is more predictable, higher more creative.
+- **Context size:** how many tokens (about ¾ of an English word each; more
+  are needed for Indian languages) the model can take in. Larger sizes need
+  more memory, and changing it loads the model again.
+- **Longest answer, Top P, Top K, Repeat penalty** and **Seed** (the same
+  seed gives the same answer to the same message).
+
+**Context used**, under the message box, shows how much of the context the
+chat filled as of its last answer, with that answer. It turns red from 90%. When the
+context is full, Ollama leaves out the oldest messages *without saying so*,
+after which the number can also go down. It would also leave out parts of
+long files, and models make up what they did not get. So if a chat with files
+does not fit, it is not answered: your message comes back, and you can choose
+fewer pages, set a larger context size, start a new chat or, for PDF files, use
+[**Summarise**](#summaries-of-pdf-files). This needs Ollama 0.12.6 or newer; older
+versions still leave parts out. A very long answer can still push out the
+beginning of the chat while it is written. If Ollama does not say how large the context is, only
+the number of tokens is shown.
+
+### PDF files and scans
+
+Write the name of a PDF file, for example `@book.pdf#1-5`, and click
+**Extract text** to get its text. **New document** and **Insert into document**
+keep every line as it is. The model does not get this text, so that a long book
+does not fill the context; to ask about it, name the file again. Files are
+read page by page:
+
+- If a page has text that can be used, it is taken from the file. This is
+  fast, exact, and needs neither a model nor Ollama.
+- If the text is missing or may be wrong, a model that can see gets a picture
+  of that page alone and copies its text. Akshara guesses this from what is on
+  the page: scans (also with a page number or hidden text), letters drawn as
+  shapes, characters that are not known, and some old Indian fonts such as
+  Kruti Dev. The guess can be wrong; use `:image` to show the model the page.
+
+**Check text that a model has read.** Models make mistakes and can invent
+text, above all names, numbers and Indian scripts. Each such page says which
+model read it. Pages that are not complete, may be wrong or could not be read
+are marked too, and none is left out silently. If a model finds no text, the page
+may be empty, but some models also find none on pages full of text. Some
+write one language in the script of another. So first try a few pages with
+different models, and compare the results with the pages.
+
+*Model for scanned pages* in *Voice and AI settings* chooses another model
+for this, such as one made for text recognition; otherwise it is the model of
+the chat. Choose one that can see. Akshara never changes your choice. A
+cloud model is only used if you agree, and gets the pictures of the pages.
+Akshara always asks with the same English instruction, so a model that needs a
+special one may not work well.
+
+Scanned pages can take long, up to 10 minutes each. Akshara shows the page it is
+reading. **Stop** keeps the pages that **Extract text** has read so far. If
+Ollama fails for three pages in a row, reading stops as well. Until
+Akshara is closed or you delete all chats, it remembers the complete pages
+that a model has read in the last 20 PDF files, in memory only. So you can go on
+after **Stop**, and ask about a file without waiting again, also with a
+model that cannot see.
+
+PDF files can be read on Linux, Windows and macOS (not tried in the app on a Mac yet),
+unless they are
+password-protected, damaged or too complex: they are opened by a separate
+program with limited memory (1.5 GiB) and time (2 minutes a step), so
+that such a file cannot close Akshara. They cannot be read on Android and
+iOS, where apps cannot start such a program.
+
+### Summaries of PDF files
+
+Write the name of a PDF file and click **Summarise**. You can add what matters
+to you, the language or the pages: "@report.pdf#1-80 in Telugu, only the
+costs". If you name several PDF files, each gets its own summary.
+
+The pages are read as described above, also with a model for scanned pages.
+If the text is too long for one request, or longer than about 24,000 tokens
+(a guess; models overlook more in long texts), it is summarised in
+parts, which are then combined, in several steps if needed. Akshara makes
+Ollama refuse text that does not fit instead of leaving parts out, and then
+divides it further. Every page that could be read is in exactly one part
+(very long pages can be divided). This needs Ollama 0.12.6 or newer. The context
+size is the one in the model parameters, or else the model's own, or else 16,384
+tokens, but at most what the model supports; it must be at least 4,096. A
+larger one needs fewer parts, but more memory. Thinking is turned off, and the
+temperature is 0.2 unless you set one.
+
+Below each summary, Akshara itself (not the model) says which pages it was
+made from, and which could not be read, may be wrong or were read by a
+model. The model is asked to give the page of each point, such as
+(p. 12). Akshara reports page numbers that the summary was not made from, but
+cannot tell if a page really says what the summary claims.
+
+**Check important points in the file.** Every page was given to the model, but a
+summary leaves things out, and more so when it is made in several steps. Models
+also make mistakes and invent details, above all about numbers; mistakes in pages
+that were read from pictures are repeated. Long files take long: every part is a
+request, and each can take up to 30 minutes.
+
+If you click **Stop**, or a part fails, there is no summary of the whole file.
+You see the summaries of the parts that were finished, clearly marked; the
+model does not get them in the chat. Your message stays in the box: click
+**Summarise** again, with the same message and settings, to go on without starting
+again. Until Akshara is closed or you delete all chats, it remembers the last 300
+summaries of parts, in memory only. A finished summary is part of the chat,
+so you can ask about it, but the model then only knows the summary.
+
+**Cloud models:** Ollama also offers models that run on its servers. With
+them your messages, the earlier messages of the chat and all attached files
+leave your computer. They are marked *(cloud)*, Akshara never chooses one by
+itself, asks before you use one, and shows a warning in the chat as long as
+it is chosen. If a model you chose has become a cloud model since, nothing is
+sent until you choose it again.
+
 **Your chats** are kept, so you can go back to them:
 
 - **New chat** (the speech bubble with a plus) starts an empty chat. The
@@ -401,7 +561,9 @@ chat is off until you turn it on.
   start of your first message. *Delete all chats…* is below the list.
 - Chats are saved on this computer, as ordinary files that are **not
   encrypted**, in `chats` in Akshara's settings folder (on Linux
-  `~/.config/akshara/chats`). To keep nothing, turn off *Save chats on this
+  `~/.config/akshara/chats`). That includes the text and transcripts of
+  attached files, but not pictures and sound: after you close Akshara,
+  attach those again if the model should still know them. To keep nothing, turn off *Save chats on this
   computer* in *Voice and AI settings…*: the saved copies are deleted, and
   chats are forgotten when you close Akshara.
 - If you close Akshara while an answer is being written, your message is

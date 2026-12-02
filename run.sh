@@ -38,11 +38,16 @@ esac
 
 if [ "$platform" = "macos" ]; then
     scripts/build-native.sh macos $([ "$mode" = debug ] && echo --debug)
+    scripts/build-native.sh macos-pdf
 fi
 
 cd app
 flutter pub get --offline > /dev/null || flutter pub get
 flutter build "$platform" --"$mode"
+if [ "$platform" = "macos" ]; then
+    ../packaging/macos/add-pdf-reader.sh "build/macos/Build/Products/$( [ "$mode" = debug ] && echo Debug || echo Release )/Akshara.app" \
+        ../target/universal-apple-darwin/release/akshara-pdf
+fi
 
 case "$platform" in
     linux)   exec "build/linux/x64/$mode/bundle/akshara" "$@" ;;

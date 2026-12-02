@@ -44,7 +44,7 @@ jobs:
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
       - name: App tests and lints
         run: |
-          cargo build --locked -p akshara-ffi
+          cargo build --locked -p akshara-ffi -p office-pdf
           cd app
           flutter pub get --enforce-lockfile
           flutter analyze

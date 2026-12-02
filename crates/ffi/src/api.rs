@@ -337,7 +337,7 @@ fn to_value<T: serde::Serialize>(v: &T) -> Value {
     serde_json::to_value(v).unwrap_or(Value::Null)
 }
 
-fn extension(path: &str) -> String {
+pub(crate) fn extension(path: &str) -> String {
     Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
 }
 
@@ -606,7 +606,7 @@ impl Registry {
     }
 
     /// Loads a document from bytes; `ext` selects the application.
-    fn load_bytes(bytes: &[u8], ext: &str, limits: &Limits) -> R<Doc> {
+    pub(crate) fn load_bytes(bytes: &[u8], ext: &str, limits: &Limits) -> R<Doc> {
         Ok(match ext {
             "odt" | "ott" | "txt" | "text" => Doc::Writer(Box::new(writer::load(bytes, limits)?)),
             "md" | "markdown" => {
@@ -713,6 +713,10 @@ impl Registry {
             "new_markdown" => {
                 let text = a.str("text")?;
                 let doc = writer::markdown::from_markdown(text, &self.limits)?;
+                self.insert(Doc::Writer(Box::new(doc)))
+            }
+            "new_text" => {
+                let doc = writer::export::from_plain_text(a.str("text")?.as_bytes(), &self.limits)?;
                 self.insert(Doc::Writer(Box::new(doc)))
             }
             "new_envelope" => {
@@ -1235,9 +1239,14 @@ impl Registry {
                 if text.len() as u64 > self.limits.max_entry_size {
                     return Err(OdfError::limit("text is too long"));
                 }
+                let plain = if a.0.get("plain").and_then(Value::as_bool).unwrap_or(false) {
+                    Some(writer::export::plain_text_blocks(text, &self.limits)?)
+                } else {
+                    None
+                };
                 let d = self.writer(&a)?;
                 let page = *d.page();
-                let blocks = writer::markdown::markdown_blocks(text, (page.width - 2.0 * page.margin).max(72.0));
+                let blocks = plain.unwrap_or_else(|| writer::markdown::markdown_blocks(text, (page.width - 2.0 * page.margin).max(72.0)));
                 let n = blocks.len();
                 d.insert_blocks(at, blocks)?;
                 Ok(json!({ "blocks": n }))
@@ -1593,6 +1602,20 @@ fn run(req: &Value) -> R<Value> {
             let bytes = read_file_limited(Path::new(path), &limits)?;
             let doc = Registry::load_bytes(&bytes, &extension(path), &limits)?;
             registry().insert(doc)
+        }
+        "file_text" => {
+            let limits = registry().limits.clone();
+            Ok(json!({ "text": crate::file_text::read(a.str("path")?, &limits)? }))
+        }
+        "svg_to_png" => {
+            let limits = registry().limits.clone();
+            let image = read_image(a.str("path")?, &limits)?;
+            if image.format().is_raster() {
+                return Err(bad("not an SVG picture"));
+            }
+            let side = a.0.get("max_side").and_then(Value::as_u64).map_or(1536, |n| n.min(4096) as u32);
+            let png = office_draw::render::svg_to_png(image.bytes(), 2.0, side, Some(Rgb(255, 255, 255)))?;
+            Ok(json!(office_draw::image::base64(&png)))
         }
         "save" => save(&a),
         "snapshot" => snapshot(&a),

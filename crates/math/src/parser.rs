@@ -1035,7 +1035,10 @@ mod tests {
                 }
             }
         };
-        let thread = std::thread::Builder::new().stack_size(1 << 20).spawn(work).expect("thread");
+        // As large as in the app. Debug builds for Windows need more than twice as
+        // much as release builds, which need less than 384 KiB there.
+        let stack = if cfg!(all(windows, debug_assertions)) { 4 << 20 } else { 1 << 20 };
+        let thread = std::thread::Builder::new().stack_size(stack).spawn(work).expect("thread");
         thread.join().expect("no panic");
         let deep = "sqrt ".repeat(50_000);
         assert!(!parse(&deep).errors.is_empty());

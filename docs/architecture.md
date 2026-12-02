@@ -177,10 +177,23 @@ C ABI carrying JSON.
 
 ### `office-ai`
 - A minimal HTTP/1.1 client (`std::net::TcpStream`, chunked decoding) for
-  Ollama's `/api/tags` and streamed `/api/chat`. `Endpoint::parse` accepts
+  Ollama's `/api/tags`, `/api/show`, `/api/ps` and streamed `/api/chat`
+  (with `Params`, files and media). `Endpoint::parse` accepts
   only loopback addresses. A system prompt asks for documents in Markdown,
   with diagrams as ```` ```mermaid ```` blocks, which
   `office_writer::markdown` turns into Writer blocks.
+
+### `office-pdf`
+- Reads PDF files page by page, for the AI chat only, with the pure Rust
+  library [hayro](https://github.com/LaurenzV/hayro): `page_png` draws a
+  page, and `text` is a hayro `Device` that collects the glyphs' characters
+  and tells lines and spaces from their positions. `Reader::needs_picture`
+  and `has_legacy_font` guess whether the text can be trusted.
+- Damaged files can use up the memory or the stack, so it is never linked into
+  the app. The program `akshara-pdf` (`crates/pdf/src/main.rs`) uses it,
+  with a limit on its memory. The app starts that program for each call, gives
+  it the file as standard input and stops it after a while. See
+  [security.md](security.md).
 
 ### `akshara-ffi`
 - `akshara_alloc`, `akshara_free`, `akshara_call`: the only `unsafe` code in
@@ -225,6 +238,29 @@ C ABI carrying JSON.
   saves each chat to `<settings>/chats/<id>.json` (written to a temporary
   file and renamed) when a message is sent or an answer ends, not while it
   streams, and reads them all when the chats are first listed or used.
+  Pictures and sound of attached files are only kept in memory.
+- **assist/chat_files.dart** finds `@name` in a message, suggests names, and
+  turns the files into what the model can use (`ChatFileReader`): text
+  through `file_text` (crates/ffi/src/file_text.rs), PDF pages through
+  the program `akshara-pdf` (see below), pictures
+  scaled by `dart:ui`, and audio and video through `ffmpeg`, with
+  `voice.transcribe_file` for models that cannot hear. The model's abilities
+  come from `ai.model_info`. Only the user's own messages are searched.
+  `readPages` reads PDF files page by page: `akshara-pdf` gives the
+  stored text and says whether it may be missing or wrong. In that case
+  `ai.ocr` sends a picture of the page alone to the model for scanned pages.
+  Problems with a page are kept with it (`PdfPageKind`). *Extract text* shows the
+  result as messages that are not sent to the model (`ChatMessage.aside`) and
+  become plain text in Writer.
+- **assist/summary.dart** summarises PDF files (`Summarizer`): it groups pages
+  into parts that should fit into a request, asks for a summary of each
+  (`ai.summary`), and combines the summaries until there is one. The number
+  of tokens is only guessed. What counts is that Ollama refuses text that is
+  too long (`truncate: false`, see `office_ai::Whole`), which is then divided.
+  A part that is cut off is asked for again with fewer words. If a part
+  fails, there is no summary, only the finished parts (`Summary.parts`), which
+  are remembered to go on later. Chats with files use the same setting, and
+  `ChatSession.returned` gives a message that does not fit back to the user.
 - **native.dart** loads `libakshara` (or uses static linking on iOS and
   macOS), sends JSON, and runs slow calls (`open`, `save`) in a background
   isolate. The registry is process-wide, so isolates share documents.

@@ -1,7 +1,7 @@
 # Release builds for every platform. The Apple Rust cores are cross-compiled
 # on Linux (no Xcode needed, see scripts/build-native.sh); only the Flutter
-# app bundles are made on a macOS runner, because Flutter's Apple builds need
-# Xcode. Each job uploads its packages as a workflow artifact; a pushed v*
+# app bundles and akshara-pdf for macOS are made on a macOS runner, because
+# they need Xcode or Apple's linker. Each job uploads its packages as a workflow artifact; a pushed v*
 # tag also collects them into a draft GitHub release to review and publish.
 #
 # Outputs:
@@ -63,6 +63,10 @@ jobs:
         with:
           name: libakshara-apple
           path: target
+      - name: Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Test akshara-pdf, with its memory limit
+        run: cargo test --locked -p office-pdf
       - name: Flutter SDK
         run: |
           scripts/install-flutter.sh "$HOME/flutter"

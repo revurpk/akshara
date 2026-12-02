@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use office_ai::{Endpoint, Message};
+use office_ai::{Attachment, Endpoint, Message, Params, Piece, SummaryOf, Think, Whole};
 use office_odf::OdfError;
 use office_voice::{Options, Recorder, Whisper};
 use serde_json::{json, Map, Value};
@@ -51,7 +51,9 @@ fn spawn(failed: impl Fn(&str) + Clone + Send + 'static, work: impl FnOnce() + S
 
 /// Most chat messages / characters accepted in one request.
 const MAX_MESSAGES: usize = 500;
-const MAX_CHAT_CHARS: usize = 1 << 20;
+const MAX_CHAT_CHARS: usize = 4 << 20;
+/// Most base64 of pictures and audio in one request.
+const MAX_CHAT_MEDIA: usize = 32 << 20;
 
 /// Handles `voice.*` and `ai.*`; `None` for other ops.
 pub fn dispatch(op: &str, a: &Map<String, Value>) -> Option<R<Value>> {
@@ -70,7 +72,10 @@ pub fn dispatch(op: &str, a: &Map<String, Value>) -> Option<R<Value>> {
             let models = office_ai::list_models(&ep).map_err(ai_err)?;
             Ok(json!({ "url": ep.url(), "models": models }))
         })(),
+        "ai.model_info" => (|| Ok(json!(office_ai::model_info(&endpoint(a)?, str_arg(a, "model")?).map_err(ai_err)?)))(),
         "ai.chat" => ai_chat(a),
+        "ai.ocr" => ai_ocr(a),
+        "ai.summary" => ai_summary(a),
         "ai.poll" => ai_poll(a),
         "ai.cancel" => ai_cancel(a),
         _ => return None,
@@ -91,6 +96,8 @@ struct Session {
     model: PathBuf,
     options: Options,
     cancel: Arc<AtomicBool>,
+    /// Transcribes a file, not a dictation.
+    file: bool,
 }
 
 fn sessions() -> &'static Mutex<HashMap<u64, Session>> {
@@ -141,14 +148,15 @@ fn voice_start(a: &Map<String, Value>) -> R<Value> {
     let mut opts = options(a);
     opts.cancel = Some(Arc::clone(&cancel));
     let id = next_id();
-    // Only one dictation at a time: a new one cancels older sessions.
+    // Only one dictation at a time: a new one cancels older ones. Files go
+    // on: a cancelled transcription ends with only part of the text.
     {
         let mut s = lock(sessions());
-        for old in s.values() {
+        for old in s.values().filter(|s| !s.file) {
             old.cancel.store(true, Ordering::Relaxed);
         }
         s.retain(|_, v| matches!(v.phase, Phase::Transcribing));
-        s.insert(id, Session { phase: Phase::Recording(recorder), model: path.clone(), options: opts, cancel });
+        s.insert(id, Session { phase: Phase::Recording(recorder), model: path.clone(), options: opts, cancel, file: false });
     }
     // Load the model while the user speaks.
     spawn(|_| {}, move || {
@@ -165,12 +173,13 @@ fn voice_file(a: &Map<String, Value>) -> R<Value> {
     let limits = office_odf::Limits { max_archive_size: 512 << 20, ..Default::default() };
     let bytes = office_odf::read_file_limited(Path::new(audio), &limits)?;
     let (pcm, rate) = office_voice::read_wav(&bytes).map_err(|e| bad(e.0))?;
+    drop(bytes);
     let pcm = office_voice::resample(&pcm, rate, office_voice::SAMPLE_RATE);
     let cancel = Arc::new(AtomicBool::new(false));
     let mut opts = options(a);
     opts.cancel = Some(Arc::clone(&cancel));
     let id = next_id();
-    lock(sessions()).insert(id, Session { phase: Phase::Transcribing, model: path.clone(), options: opts.clone(), cancel });
+    lock(sessions()).insert(id, Session { phase: Phase::Transcribing, model: path.clone(), options: opts.clone(), cancel, file: true });
     spawn(move |e| fail_session(id, e), move || transcribe(id, path, pcm, opts));
     Ok(json!({ "session": id }))
 }
@@ -243,10 +252,17 @@ fn voice_cancel(a: &Map<String, Value>) -> R<Value> {
 
 // ---- AI chat -----------------------------------------------------------------
 
+#[derive(Default)]
 struct Job {
     text: String,
+    thinking: String,
+    tokens: Option<u64>,
+    context: Option<u64>,
+    cut_off: bool,
+    complete: bool,
     done: bool,
     error: Option<String>,
+    too_long: bool,
     cancel: Arc<AtomicBool>,
 }
 
@@ -267,9 +283,55 @@ fn ai_err(e: office_ai::Error) -> OdfError {
     }
 }
 
+/// The `options` of a chat; missing ones are left to the model.
+fn chat_params(a: &Map<String, Value>) -> R<Params> {
+    let empty = Map::new();
+    let o = match a.get("options") {
+        None | Some(Value::Null) => &empty,
+        Some(v) => v.as_object().ok_or_else(|| bad("'options' must be an object"))?,
+    };
+    let number = |key: &str| match o.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_f64().map(Some).ok_or_else(|| bad(format!("'{key}' must be a number"))),
+    };
+    let integer = |key: &str| match o.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_u64().and_then(|n| u32::try_from(n).ok()).map(Some).ok_or_else(|| bad(format!("'{key}' must be an integer"))),
+    };
+    let think = match o.get("think") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_str().and_then(Think::parse).ok_or_else(|| bad("unknown thinking mode"))?),
+    };
+    let params = Params {
+        think,
+        whole: if a.get("whole").and_then(Value::as_bool).unwrap_or(false) { Whole::Messages } else { Whole::Nothing },
+        temperature: number("temperature")?,
+        num_ctx: integer("num_ctx")?,
+        num_predict: integer("num_predict")?,
+        top_p: number("top_p")?,
+        top_k: integer("top_k")?,
+        repeat_penalty: number("repeat_penalty")?,
+        seed: integer("seed")?,
+    };
+    params.check().map_err(|name| bad(format!("'{name}' is out of range")))?;
+    Ok(params)
+}
+
+/// The `files` of a chat message.
+fn attachments(m: &Value) -> R<Vec<Attachment>> {
+    let Some(files) = m.get("files").and_then(Value::as_array) else { return Ok(Vec::new()) };
+    let text = |f: &Value, key: &str| f.get(key).and_then(Value::as_str).map(str::to_string).ok_or_else(|| bad("files need a name and text"));
+    let media = |f: &Value| match f.get("media").and_then(Value::as_array) {
+        Some(list) => list.iter().map(|m| m.as_str().map(str::to_string).ok_or_else(|| bad("media are base64 strings"))).collect(),
+        None => Ok(Vec::new()),
+    };
+    files.iter().map(|f| Ok(Attachment { name: text(f, "name")?, text: text(f, "text")?, media: media(f)? })).collect()
+}
+
 fn ai_chat(a: &Map<String, Value>) -> R<Value> {
     let ep = endpoint(a)?;
     let model = str_arg(a, "model")?.to_string();
+    let params = chat_params(a)?;
     let list = a.get("messages").and_then(Value::as_array).ok_or_else(|| bad("missing argument 'messages'"))?;
     if list.len() > MAX_MESSAGES {
         return Err(OdfError::limit("the conversation is too long"));
@@ -278,22 +340,70 @@ fn ai_chat(a: &Map<String, Value>) -> R<Value> {
     if a.get("document").and_then(Value::as_bool).unwrap_or(true) {
         messages.push(Message::system(office_ai::DOCUMENT_PROMPT));
     }
-    let mut chars = 0;
+    let (mut chars, mut media) = (0, 0);
     for m in list {
         let role = m.get("role").and_then(Value::as_str).unwrap_or("user");
         if !matches!(role, "user" | "assistant" | "system") {
             return Err(bad(format!("unknown chat role '{role}'")));
         }
         let content = m.get("content").and_then(Value::as_str).unwrap_or("");
-        chars += content.len();
-        messages.push(Message { role: role.to_string(), content: content.to_string() });
+        let message = Message { role: role.to_string(), ..Message::user(content) }.with_files(attachments(m)?);
+        chars += message.content.len();
+        media += message.images.iter().map(String::len).sum::<usize>();
+        messages.push(message);
     }
-    if chars > MAX_CHAT_CHARS {
+    if chars > MAX_CHAT_CHARS || media > MAX_CHAT_MEDIA {
         return Err(OdfError::limit("the conversation is too long"));
     }
+    Ok(start_job(a, ep, model, messages, |_, _| Ok(params)))
+}
+
+/// Reads the text in a picture of a page.
+fn ai_ocr(a: &Map<String, Value>) -> R<Value> {
+    let ep = endpoint(a)?;
+    let model = str_arg(a, "model")?.to_string();
+    let picture = str_arg(a, "picture")?;
+    if picture.len() > MAX_CHAT_MEDIA {
+        return Err(OdfError::limit("the picture is too large"));
+    }
+    let message = Message { images: vec![picture.to_string()], ..Message::user(office_ai::OCR_PROMPT) };
+    Ok(start_job(a, ep, model, vec![message], office_ai::ocr_params))
+}
+
+/// Summarises text. Nothing is left out of it: if it is too long, the job
+/// fails (see `too_long`).
+fn ai_summary(a: &Map<String, Value>) -> R<Value> {
+    let ep = endpoint(a)?;
+    let model = str_arg(a, "model")?.to_string();
+    let of = match str_arg(a, "of")? {
+        "document" => SummaryOf::Document,
+        "part" => SummaryOf::Part,
+        "some_parts" => SummaryOf::SomeParts,
+        "all_parts" => SummaryOf::AllParts,
+        other => return Err(bad(format!("cannot summarise '{other}'"))),
+    };
+    let words = a.get("words").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad("missing argument 'words'"))?;
+    let (text, request) = (str_arg(a, "text")?, a.get("request").and_then(Value::as_str).unwrap_or(""));
+    if text.len() + request.len() > MAX_CHAT_CHARS {
+        return Err(OdfError::limit("the text is too long"));
+    }
+    let params = Params { whole: Whole::MessagesAndAnswer, ..chat_params(a)? };
+    let messages = office_ai::summary_messages(of, text, words, request);
+    Ok(start_job(a, ep, model, messages, |ep, _| office_ai::check_whole(ep).map(|()| params)))
+}
+
+/// Sends messages in the background, with the `params` for the model.
+fn start_job(
+    a: &Map<String, Value>,
+    ep: Endpoint,
+    model: String,
+    messages: Vec<Message>,
+    params: impl FnOnce(&Endpoint, &str) -> office_ai::Result<Params> + Send + 'static,
+) -> Value {
+    let allow_cloud = a.get("allow_cloud").and_then(Value::as_bool).unwrap_or(false);
     let id = next_id();
     let cancel = Arc::new(AtomicBool::new(false));
-    lock(jobs()).insert(id, Job { text: String::new(), done: false, error: None, cancel: Arc::clone(&cancel) });
+    lock(jobs()).insert(id, Job { cancel: Arc::clone(&cancel), ..Job::default() });
     let failed = move |e: &str| {
         if let Some(job) = lock(jobs()).get_mut(&id) {
             job.done = true;
@@ -301,33 +411,54 @@ fn ai_chat(a: &Map<String, Value>) -> R<Value> {
         }
     };
     spawn(failed, move || {
-        let result = office_ai::chat(&ep, &model, &messages, |piece| {
-            if cancel.load(Ordering::Relaxed) {
-                return false;
-            }
-            match lock(jobs()).get_mut(&id) {
-                Some(job) => {
-                    job.text.push_str(piece);
-                    true
+        // Asked again before anything is sent: the model may have become a
+        // cloud model since it was chosen.
+        let allowed = if allow_cloud { Ok(()) } else { office_ai::check_local(&ep, &model) };
+        let result = allowed.and_then(|()| params(&ep, &model)).and_then(|params| {
+            let reply = office_ai::chat(&ep, &model, &messages, &params, |piece| {
+                if cancel.load(Ordering::Relaxed) {
+                    return false;
                 }
-                None => false,
-            }
+                match lock(jobs()).get_mut(&id) {
+                    Some(job) => {
+                        match piece {
+                            Piece::Text(s) => job.text.push_str(s),
+                            Piece::Thinking(s) => job.thinking.push_str(s),
+                        }
+                        true
+                    }
+                    None => false,
+                }
+            })?;
+            // Asked now, while the model is still loaded, and without the lock.
+            let context = reply.tokens.and_then(|_| office_ai::context_size(&ep, &model, &params));
+            Ok((reply, context))
         });
         if let Some(job) = lock(jobs()).get_mut(&id) {
             job.done = true;
-            if let Err(e) = result {
-                job.error = Some(e.to_string());
+            match result {
+                Ok((reply, context)) => {
+                    (job.tokens, job.context) = (reply.tokens, context);
+                    (job.cut_off, job.complete) = (reply.cut_off, reply.complete);
+                }
+                Err(e) => {
+                    job.too_long = matches!(e, office_ai::Error::TooLong(_));
+                    job.error = Some(e.to_string());
+                }
             }
         }
     });
-    Ok(json!({ "job": id }))
+    json!({ "job": id })
 }
 
 fn ai_poll(a: &Map<String, Value>) -> R<Value> {
     let id = id_arg(a, "job")?;
     let mut j = lock(jobs());
     let job = j.get(&id).ok_or_else(|| bad("no such chat request"))?;
-    let v = json!({ "text": job.text, "done": job.done, "error": job.error });
+    let v = json!({
+        "text": job.text, "thinking": job.thinking, "done": job.done, "error": job.error,
+        "tokens": job.tokens, "context": job.context, "cut_off": job.cut_off, "complete": job.complete, "too_long": job.too_long,
+    });
     if job.done {
         j.remove(&id);
     }

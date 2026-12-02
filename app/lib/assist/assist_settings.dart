@@ -29,6 +29,28 @@ String voiceLanguageBadge(String code) => switch (code) {
 /// The local Ollama address used unless the user changes it.
 const defaultOllamaUrl = 'http://127.0.0.1:11434';
 
+/// The number parameters of the AI chat, as Ollama calls them, with their
+/// range. The core checks the same ranges.
+const aiParameters = <String, ({num min, num max, bool whole})>{
+  'temperature': (min: 0, max: 2, whole: false),
+  'num_ctx': (min: 512, max: 16 << 20, whole: true),
+  'num_predict': (min: 1, max: 1 << 20, whole: true),
+  'top_p': (min: 0, max: 1, whole: false),
+  'top_k': (min: 0, max: 1000, whole: true),
+  'repeat_penalty': (min: 0.1, max: 2, whole: false),
+  'seed': (min: 0, max: 0x7fffffff, whole: true),
+};
+
+/// The values of the parameter "think".
+const aiThinkModes = ['off', 'on', 'low', 'medium', 'high', 'max'];
+
+/// Whether [value] can be used for the parameter [key].
+bool isAiParameter(String key, Object? value) {
+  if (key == 'think') return aiThinkModes.contains(value);
+  final p = aiParameters[key];
+  return p != null && value is num && (!p.whole || value is int) && value >= p.min && value <= p.max;
+}
+
 class AssistSettings extends ChangeNotifier {
   AssistSettings._();
 
@@ -83,4 +105,42 @@ class AssistSettings extends ChangeNotifier {
 
   String? get aiModel => _str('ai_model');
   set aiModel(String? name) => _set('ai_model', name);
+
+  /// Whether Ollama passes chats with the model on to the internet. Ollama
+  /// says so in the list of models, which [setModel] remembers; the names of
+  /// its own cloud models are also known.
+  bool get aiModelIsCloud => _isCloud(aiModel, 'ai_cloud_model');
+
+  bool _isCloud(String? model, String key) =>
+      model != null && (_str(key) == model || model.contains(RegExp(r':([^:]*-)?cloud$', caseSensitive: false)));
+
+  void setModel(String? name, {required bool cloud}) {
+    _store?.setValue('ai_cloud_model', cloud ? name : null);
+    aiModel = name;
+  }
+
+  /// The model that reads scanned pages; null for the chat's. It is never
+  /// changed automatically, or pages meant for a model on this computer
+  /// could go to another one.
+  String? get ocrModel => _str('ai_ocr_model');
+
+  bool get ocrModelIsCloud => _isCloud(ocrModel, 'ai_ocr_cloud_model');
+
+  void setOcrModel(String? name, {required bool cloud}) {
+    _store?.setValue('ai_ocr_cloud_model', cloud ? name : null);
+    _set('ai_ocr_model', name);
+  }
+
+  /// How the model answers: [aiParameters] and "think". What is missing is
+  /// left to the model.
+  Map<String, Object> get aiOptions {
+    final v = _store?.value('ai_options');
+    return {
+      if (v is Map)
+        for (final e in v.entries)
+          if (e.key is String && isAiParameter(e.key as String, e.value)) e.key as String: e.value as Object,
+    };
+  }
+
+  set aiOptions(Map<String, Object> options) => _set('ai_options', options.isEmpty ? null : options);
 }
