@@ -300,6 +300,7 @@ const Map<String, String> knStrings = {
   "Romanize (IAST)": "ರೋಮನ್‌ಗೆ ಬದಲಿಸಿ (IAST)",
   "Convert script to {script}": "ಲಿಪಿಯನ್ನು ಬದಲಿಸಿ: {script}",
   "Convert text": "ಪಠ್ಯವನ್ನು ಬದಲಿಸಿ",
+  "Convert text…": "ಪಠ್ಯವನ್ನು ಬದಲಿಸಿ…",
   "Converted {n} cell(s).": "{n} ಕೋಶಗಳನ್ನು ಬದಲಿಸಲಾಗಿದೆ.",
   "Appearance": "ರೂಪ",
   "Look and feel": "ಶೈಲಿ",

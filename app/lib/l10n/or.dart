@@ -300,6 +300,7 @@ const Map<String, String> orStrings = {
   "Romanize (IAST)": "ରୋମାନକୁ ବଦଳାନ୍ତୁ (IAST)",
   "Convert script to {script}": "ଲିପି ବଦଳାନ୍ତୁ: {script}",
   "Convert text": "ପାଠ୍ୟ ବଦଳାନ୍ତୁ",
+  "Convert text…": "ପାଠ୍ୟ ବଦଳାନ୍ତୁ…",
   "Converted {n} cell(s).": "{n}ଟି ସେଲ୍ ବଦଳାଗଲା।",
   "Appearance": "ରୂପ",
   "Look and feel": "ଶୈଳୀ",

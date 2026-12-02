@@ -300,6 +300,7 @@ const Map<String, String> mlStrings = {
   "Romanize (IAST)": "റോമനിലേക്ക് മാറ്റുക (IAST)",
   "Convert script to {script}": "ലിപി മാറ്റുക: {script}",
   "Convert text": "വാചകം മാറ്റുക",
+  "Convert text…": "വാചകം മാറ്റുക…",
   "Converted {n} cell(s).": "{n} സെല്ലുകൾ മാറ്റി.",
   "Appearance": "രൂപം",
   "Look and feel": "ശൈലി",

@@ -300,6 +300,7 @@ const Map<String, String> hiStrings = {
   "Romanize (IAST)": "रोमन में बदलें (IAST)",
   "Convert script to {script}": "लिपि बदलें: {script}",
   "Convert text": "पाठ बदलें",
+  "Convert text…": "पाठ बदलें…",
   "Converted {n} cell(s).": "{n} सेल बदले गए।",
   "Appearance": "रूप-रंग",
   "Look and feel": "शैली",

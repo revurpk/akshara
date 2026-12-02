@@ -300,6 +300,7 @@ const Map<String, String> teStrings = {
   "Romanize (IAST)": "రోమన్‌లోకి మార్చు (IAST)",
   "Convert script to {script}": "లిపిని మార్చు: {script}",
   "Convert text": "పాఠ్యాన్ని మార్చు",
+  "Convert text…": "పాఠ్యాన్ని మార్చు…",
   "Converted {n} cell(s).": "{n} సెల్‌లు మార్చబడ్డాయి.",
   "Appearance": "రూపం",
   "Look and feel": "శైలి",

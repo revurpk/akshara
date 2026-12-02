@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/fonts.dart';
 import '../core/translit.dart';
 import 'doc_selection.dart';
+import '../l10n/l10n.dart';
 import 'writer_page.dart';
 
 Color? _parseColor(Object? hex) {
@@ -449,6 +450,15 @@ class _ParaFieldState extends State<ParaField> {
           _ => item,
         },
       ContextMenuButtonItem(type: ContextMenuButtonType.selectAll, onPressed: selectAll),
+      if (!state.textEditingValue.selection.isCollapsed)
+        ContextMenuButtonItem(
+          label: t('Convert text…'),
+          onPressed: () {
+            final at = state.contextMenuAnchors.primaryAnchor;
+            state.hideToolbar();
+            page.showConvertMenu(at);
+          },
+        ),
     ];
     return AdaptiveTextSelectionToolbar.buttonItems(anchors: state.contextMenuAnchors, buttonItems: items);
   }

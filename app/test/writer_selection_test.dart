@@ -327,6 +327,44 @@ void main() {
     expect(blocks().any((b) => b['runs'][0]['bold'] == true), isFalse);
   }, skip: skip, variant: windows);
 
+  testWidgets('the selection changes script and keeps its formatting', (tester) async {
+    await open(tester, '**సత్య**మేవ జయతే\n\nనమస్తే, Akshara');
+    await press(tester, LogicalKeyboardKey.keyA, ctrl: true);
+    await tester.ensureVisible(find.byTooltip('Convert text'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Convert text'), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Convert script to देवनागरी'));
+    await tester.pumpAndSettle();
+    expect(texts(), ['सत्यमेव जयते', 'नमस्ते, Akshara']);
+    final first = blocks().first['runs'] as List;
+    expect([for (final r in first) (r['text'], r['bold'] == true)], [('सत्य', true), ('मेव जयते', false)]);
+    expect(page(tester).range.value, isNotNull, reason: 'the converted text stays selected');
+
+    // From the menu of the selection, into IAST; undo goes back.
+    await tester.tapAt(at(tester, 1, 1), kind: PointerDeviceKind.mouse, buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Convert text…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Romanize (IAST)'));
+    await tester.pumpAndSettle();
+    expect(texts(), ['satyameva jayate', 'namaste, Akshara']);
+    expect(blocks().first['runs'][0]['bold'], isTrue);
+    await press(tester, LogicalKeyboardKey.keyZ, ctrl: true);
+    expect(texts(), ['सत्यमेव जयते', 'नमस्ते, Akshara']);
+
+    // Without a selection, the paragraph of the caret.
+    await tester.tapAt(at(tester, 1, 2));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Convert text'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Convert text'), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Convert script to ಕನ್ನಡ'));
+    await tester.pumpAndSettle();
+    expect(texts(), ['सत्यमेव जयते', 'ನಮಸ್ತೇ, Akshara']);
+  }, skip: skip, variant: windows);
+
   testWidgets('dragging the mouse selects across paragraphs', (tester) async {
     await open(tester, 'first one\n\nsecond\n\nthird one');
     var g = await drag(tester, at(tester, 0, 6), at(tester, 2, 5));

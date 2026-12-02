@@ -300,6 +300,7 @@ const Map<String, String> taStrings = {
   "Romanize (IAST)": "ரோமனுக்கு மாற்று (IAST)",
   "Convert script to {script}": "எழுத்துமுறையை மாற்று: {script}",
   "Convert text": "உரையை மாற்று",
+  "Convert text…": "உரையை மாற்று…",
   "Converted {n} cell(s).": "{n} கலங்கள் மாற்றப்பட்டன.",
   "Appearance": "தோற்றம்",
   "Look and feel": "நடை",

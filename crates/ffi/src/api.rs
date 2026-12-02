@@ -1098,6 +1098,14 @@ impl Registry {
                 self.writer(&a)?.format_range(from, to, &format)?;
                 Ok(Value::Null)
             }
+            "writer.transliterate" => {
+                let (from, to) = (a.pos("from")?, a.pos("to")?);
+                // Check the mode and script before anything changes.
+                indic_transform(&a, "")?;
+                let convert = |text: &str| indic_transform(&a, text).unwrap_or_else(|_| text.to_owned());
+                let end = self.writer(&a)?.convert_range(from, to, &convert)?;
+                Ok(pos_json(end))
+            }
             "writer.replace_parts" => {
                 let parts = a.get("parts")?.as_array().ok_or_else(|| bad("'parts' must be a list"))?;
                 let parts = parts

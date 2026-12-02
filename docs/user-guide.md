@@ -118,14 +118,23 @@ How it works:
   applies.
 
 **Convert text** (⇄ in the Writer and Calc toolbars) converts the selection
-(in Writer, the whole paragraph if nothing is selected; in Calc, every text
-cell of the selection, as one undo step):
+as one undo step. In Writer, it is also in the menu of a selection (right
+click, or a long press), converts the whole paragraph if nothing is selected,
+and keeps the formatting: bold, colours, sizes and links stay where they
+were, and the converted text stays selected. Page numbers and other fields
+are left alone, and so is text in other scripts, such as English, when one
+Indic script becomes another. In Calc, it converts every text cell of the
+selection.
 
 - *Roman letters → script*: the same conversion as typing.
 - *Convert script to …*: any supported Indic script to another (for example
   a Telugu stotram to Devanagari or Kannada).
 - *Romanize (IAST)*: सत्यमेव जयते → *satyameva jayate*.
-- *IAST → script*: *kṛṣṇaṁ vande* → कृष्णं वन्दे.
+- *IAST → script*: *kṛṣṇaṁ vande* → कृष्णं वन्दे. This converts all
+  Roman letters, also English words, so select only the IAST.
+
+Each formatted part is converted on its own: a word whose letters have
+different formatting may not be converted as a whole.
 
 Transliteration happens on your device; nothing is sent anywhere.
 

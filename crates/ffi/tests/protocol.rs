@@ -500,6 +500,40 @@ fn plain_text_stays_as_it_is() {
 }
 
 #[test]
+fn selected_text_changes_script() {
+    let doc = ok(json!({"op": "new_markdown", "text": "**సత్యమేవ** జయతే, Akshara\n\nదేవనాగరి"}))["doc"].clone();
+    let text = |doc: &Value| -> Vec<String> {
+        let blocks = ok(json!({"op": "writer.get", "doc": doc}))["blocks"].clone();
+        blocks.as_array().expect("blocks").iter().map(|b| b["runs"].as_array().expect("runs").iter().map(|r| r["text"].as_str().unwrap_or("")).collect()).collect()
+    };
+    let from = json!({"para": {"block": 0}, "at": 0});
+    let all = |at: usize| json!({"para": {"block": 1}, "at": at});
+    let convert = |mode: &str, script: &str, to: Value| ok(json!({"op": "writer.transliterate", "doc": doc, "from": from, "to": to, "mode": mode, "script": script}));
+
+    // Other text, such as English, stays as it is; so does the formatting.
+    let end = convert("script", "deva", all(8));
+    assert_eq!(text(&doc), ["सत्यमेव जयते, Akshara", "देवनागरि"]);
+    assert_eq!(end, json!({"para": {"block": 1}, "at": 8}));
+    let blocks = ok(json!({"op": "writer.get", "doc": doc}))["blocks"].clone();
+    assert_eq!(blocks[0]["runs"][0]["bold"], json!(true));
+    assert_eq!(blocks[0]["runs"][0]["text"], json!("सत्यमेव"));
+
+    let end = convert("to_iast", "deva", end);
+    assert_eq!(text(&doc), ["satyameva jayate, Akshara", "devanāgari"]);
+    // IAST lower-cases English, so only part of the text goes back.
+    convert("from_iast", "telu", json!({"para": {"block": 0}, "at": 16}));
+    assert_eq!(text(&doc)[0], "సత్యమేవ జయతే, Akshara");
+    assert_eq!(end, json!({"para": {"block": 1}, "at": 10}));
+    ok(json!({"op": "undo", "doc": doc}));
+    assert_eq!(text(&doc), ["satyameva jayate, Akshara", "devanāgari"]);
+
+    assert_eq!(err_kind(json!({"op": "writer.transliterate", "doc": doc, "from": from, "to": all(1), "mode": "rot13", "script": "deva"})), "invalid");
+    assert_eq!(err_kind(json!({"op": "writer.transliterate", "doc": doc, "from": from, "to": all(1), "mode": "script", "script": "klingon"})), "invalid");
+    assert_eq!(text(&doc), ["satyameva jayate, Akshara", "devanāgari"]);
+    ok(json!({"op": "close", "doc": doc}));
+}
+
+#[test]
 fn markdown_documents() {
     let md = "# Plan\n\nIntro with **bold**.\n\n- one\n- two\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```mermaid\ngraph LR; A-->B\n```\n";
     let doc = ok(json!({"op": "new_markdown", "text": md}))["doc"].clone();

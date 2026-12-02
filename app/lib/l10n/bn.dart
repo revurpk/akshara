@@ -300,6 +300,7 @@ const Map<String, String> bnStrings = {
   "Romanize (IAST)": "রোমানে রূপান্তর (IAST)",
   "Convert script to {script}": "লিপি বদলান: {script}",
   "Convert text": "পাঠ্য রূপান্তর",
+  "Convert text…": "পাঠ্য রূপান্তর…",
   "Converted {n} cell(s).": "{n}টি ঘর রূপান্তরিত হয়েছে।",
   "Appearance": "চেহারা",
   "Look and feel": "শৈলী",

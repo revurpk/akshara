@@ -579,6 +579,41 @@ impl Document {
         })
     }
 
+    /// Converts the text between two positions with `convert`, for example
+    /// into another script, as one undo step, and returns the new end. Each
+    /// run is converted on its own, so that its formatting stays; text that
+    /// shows a field (a page number) is left alone. Pictures, tables and
+    /// paragraphs stay where they are.
+    pub fn convert_range(&mut self, from: Pos, to: Pos, convert: &dyn Fn(&str) -> String) -> Result<Pos> {
+        self.check_range(from, to)?;
+        let parts = self.range_parts(from, to, false);
+        self.break_undo_group();
+        let mut end = to;
+        self.edit(EditKind::Other, |c| {
+            for (r, start, stop) in parts {
+                let p = Self::paragraph_mut(c, r)?;
+                let first = split_runs_at(p, start)?;
+                let last = split_runs_at(p, stop)?;
+                let mut length = 0;
+                for run in &mut p.runs[first..last] {
+                    if run.attrs.field.is_none() {
+                        // Line breaks inside the paragraph must stay where they are.
+                        run.text = run.text.split('\n').map(convert).collect::<Vec<_>>().join("\n");
+                    }
+                    length += utf16_len(&run.text);
+                }
+                if r == to.para {
+                    end = Pos::new(r, start + length);
+                }
+                p.normalize();
+                check_len(p)?;
+            }
+            Ok(())
+        })?;
+        self.break_undo_group();
+        Ok(end)
+    }
+
     /// Replaces parts of several paragraphs, `(paragraph, start, end, text)`
     /// with at most one part per paragraph, as one undo step.
     pub fn replace_parts(&mut self, parts: &[(ParaRef, usize, usize, String)]) -> Result<()> {

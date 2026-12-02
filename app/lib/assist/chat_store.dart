@@ -88,6 +88,9 @@ class ChatSession {
 
   /// Also the file name; only ever generated here or matched by [_fileName].
   final String id;
+
+  /// When it was started, in microseconds, from [id]; 0 if it does not say.
+  int get _started => int.tryParse(id.split('-').first, radix: 36) ?? 0;
   final List<ChatMessage> messages = [];
 
   /// When the last message was sent or answered.
@@ -199,7 +202,14 @@ class ChatStore extends ChangeNotifier {
 
   /// All chats with messages, the most recently used first. The saved ones
   /// are read the first time this is called.
-  List<ChatSession> get sessions => List.unmodifiable(_sessions..sort((a, b) => b.updated.compareTo(a.updated)));
+  List<ChatSession> get sessions => List.unmodifiable(_sessions..sort(_latestFirst));
+
+  /// Saved times only have milliseconds, so chats changed in the same one
+  /// are in the order they were started.
+  static int _latestFirst(ChatSession a, ChatSession b) {
+    final byTime = b.updated.compareTo(a.updated);
+    return byTime != 0 ? byTime : b._started.compareTo(a._started);
+  }
 
   List<ChatSession> get _sessions => _loaded ??= AssistSettings.instance.saveChats ? _read() : [];
 

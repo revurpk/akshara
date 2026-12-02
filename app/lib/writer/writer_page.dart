@@ -905,6 +905,7 @@ class WriterPageState extends State<WriterPage> {
         PopupMenuItem(value: 'cut', child: Text(t('Cut'))),
         PopupMenuItem(value: 'copy', child: Text(t('Copy'))),
         PopupMenuItem(value: 'paste', child: Text(t('Paste'))),
+        PopupMenuItem(value: 'convert', child: Text(t('Convert text…'))),
       ],
     );
     if (!mounted) return;
@@ -913,6 +914,8 @@ class WriterPageState extends State<WriterPage> {
         copySelection(cut: action == 'cut');
       case 'paste':
         await paste();
+      case 'convert':
+        await showConvertMenu(point);
     }
   }
 
@@ -1445,7 +1448,10 @@ class WriterPageState extends State<WriterPage> {
     _reload(focus: ParaRef(at, const [0, 0, 0]));
   }
 
-  /// Converts the selection (or the whole paragraph) with teltools.
+  /// Converts the selection (or the whole paragraph) with teltools: into
+  /// another Indic script, IAST, or from Roman letters or IAST into a script
+  /// (see `writer.transliterate`). Its formatting stays, and it stays
+  /// selected.
   void _convertText(String spec) {
     var sel = _selected();
     if (sel.isCollapsed) {
@@ -1453,23 +1459,26 @@ class WriterPageState extends State<WriterPage> {
       sel = DocRange(DocPos(ref, 0), DocPos(ref, _textOf(ref).length));
     }
     final [mode, script, ...] = spec.split(':');
-    final parts = <Map<String, Object?>>[];
-    var end = sel.end;
-    try {
-      for (final (c, from, to) in _selectedParts(sel)) {
-        if (from == to) continue;
-        final converted = transliterate(c.text.substring(from, to), script: script, mode: mode);
-        parts.add({'para': c.ref.toJson(), 'start': from, 'end': to, 'text': converted});
-        if (c.ref == sel.end.para) end = DocPos(c.ref, from + converted.length);
-      }
-    } on CoreError catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-      return;
-    }
-    if (parts.isEmpty) return;
-    _call('writer.replace_parts', {'parts': parts});
-    _reload();
-    _selectLater(DocRange(sel.start, end, all: sel.all));
+    final end = _call('writer.transliterate', {
+      'from': sel.start.toJson(),
+      'to': sel.end.toJson(),
+      'mode': mode,
+      'script': script,
+      'native_digits': TranslitSettings.instance.nativeDigits,
+    });
+    if (end is! Map<String, dynamic>) return;
+    _reload(keepRange: true);
+    _selectLater(DocRange(sel.start, DocPos(ParaRef.fromJson(end['para'] as Map<String, dynamic>), end['at'] as int), all: sel.all));
+  }
+
+  /// The choices of [_convertText] as a menu at [point] (global).
+  Future<void> showConvertMenu(Offset point) async {
+    final spec = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(point.dx, point.dy, point.dx, point.dy),
+      items: convertMenuItems(),
+    );
+    if (spec != null && mounted) _convertText(spec);
   }
 
   void _insertPageBreak() {

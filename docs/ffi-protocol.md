@@ -98,6 +98,7 @@ Formats: `{"kind": "general" | "number" (decimals, thousands) | "indian"
 | `writer.copy` | `doc, from, to, all?` | the plain text for the system clipboard; the core keeps the formatted content |
 | `writer.paste` | like `writer.replace_range` | the same; inserts the formatted content of the last `writer.copy` (of any document) if `text` is still its text, else `text` |
 | `writer.format_range` | `doc, from, to, patch?, kind?, align?, delta?` | formats all text and paragraphs in between (arguments as for `writer.attrs`, `kind`, `align` and `indent`) |
+| `writer.transliterate` | `doc, from, to, mode, script, native_digits?` (as for `indic.translit`) | the new end: converts the text between `from` and `to`, each run on its own so that its formatting stays; fields are left alone; one undo step |
 | `writer.replace_parts` | `doc, parts: [{para, start, end, text}]` (at most one per paragraph) | one undo step |
 | `writer.split` | `doc, para, at` | address of the new paragraph |
 | `writer.merge` | `doc, para` | `{para, at}` or `null` |

@@ -854,6 +854,38 @@ fn copying_and_formatting_a_range() {
 }
 
 #[test]
+fn converting_a_range_keeps_formatting_fields_and_breaks() {
+    let upper = |s: &str| s.to_uppercase();
+    let mut doc = with_table();
+    doc.apply_attrs(P0, 0, 3, &bold()).expect("bold");
+    let end = doc.convert_range(top(0, 1), top(2, 2), &upper).expect("convert");
+    assert_eq!(runs(&doc, P0), [("bEF".into(), true), ("ORE".into(), false)]);
+    assert_eq!(doc.plain_text(), "bEFORE\nA\tB\nC\tD\nAFter");
+    assert_eq!(end, top(2, 2));
+    assert!(doc.undo());
+    assert_eq!(doc.plain_text(), "before\na\tb\nc\td\nafter");
+
+    // The text can become shorter or longer; the end moves with it.
+    let mut doc = lines(&["ab\ncd", "ef"]);
+    doc.insert_field(P0, 2, Field::PageNumber).expect("field");
+    let end = doc.convert_range(top(0, 0), top(1, 1), &|s: &str| s.repeat(2)).expect("convert");
+    assert_eq!(doc.plain_text(), "abab1\ncdcd\neef");
+    assert_eq!(end, top(1, 2));
+    // A conversion is an undo step of its own, also after typing.
+    doc.set_text(ParaRef::top(1), "eefx").expect("type");
+    doc.convert_range(top(1, 0), top(1, 4), &upper).expect("convert");
+    assert!(doc.undo());
+    assert_eq!(doc.plain_text(), "abab1\ncdcd\neefx");
+
+    // Too long, or a bad range: nothing changes.
+    let mut doc = lines(&["ab"]);
+    assert!(doc.convert_range(top(0, 0), top(0, 2), &|s: &str| s.repeat(MAX_PARAGRAPH_LEN)).is_err());
+    assert!(doc.convert_range(top(0, 1), top(0, 0), &upper).is_err());
+    assert_eq!(doc.plain_text(), "ab");
+    assert!(!doc.undo());
+}
+
+#[test]
 fn bad_ranges_are_rejected() {
     let mut doc = lines(&["ab", "c😀"]);
     doc.set_header(true).expect("header");

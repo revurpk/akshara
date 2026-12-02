@@ -245,7 +245,16 @@ void main() {
       expect(files(), isEmpty, reason: 'an empty chat is not saved');
       final first = ask('తెలుగులో ఉత్తరం\nsecond line');
       final second = ask('Plan');
+      // Even if both are saved in the same millisecond, as on a fast
+      // computer, the newer one comes first after a restart.
+      final saved = File('${dir().path}/${first.id}.json');
+      final data = jsonDecode(saved.readAsStringSync()) as Map<String, dynamic>;
       store.rename(second, '  My plan ');
+      final same = (jsonDecode(File('${dir().path}/${second.id}.json').readAsStringSync()) as Map<String, dynamic>)['updated'];
+      saved.writeAsStringSync(jsonEncode({...data, 'updated': same}));
+      // The older one comes first in memory, so only the order in which they
+      // were started can put it second.
+      first.updated = second.updated;
       expect(store.sessions, [second, first]);
       expect(files(), hasLength(2));
 
