@@ -32,14 +32,27 @@ String? findProgram(String name) {
   return null;
 }
 
+/// The Windows folder: `SystemRoot` when it is a full path on a local
+/// drive, else `C:\Windows`.
+@visibleForTesting
+String windowsFolder(Map<String, String> environment) {
+  final windows = environment['SystemRoot'] ?? '';
+  return windows.startsWith(RegExp(r'[A-Za-z]:\\')) ? windows : r'C:\Windows';
+}
+
+/// The full path of a Windows system library. Loaded by its name alone,
+/// one that is not on Windows' list of known libraries (comdlg32.dll) is
+/// looked for in Akshara's own folder first.
+String windowsSystemLibrary(String name, [Map<String, String>? environment]) =>
+    '${windowsFolder(environment ?? Platform.environment)}\\System32\\$name';
+
 /// The full path of the program that opens files and web pages with the
 /// system's default application, or null.
 @visibleForTesting
 String? openerOn(String system, Map<String, String> environment) {
   switch (system) {
     case 'windows':
-      final windows = environment['SystemRoot'] ?? '';
-      return '${windows.startsWith(RegExp(r'[A-Za-z]:\\')) ? windows : r'C:\Windows'}\\explorer.exe';
+      return '${windowsFolder(environment)}\\explorer.exe';
     case 'macos':
       return '/usr/bin/open';
     case 'linux':

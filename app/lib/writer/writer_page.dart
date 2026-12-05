@@ -18,6 +18,7 @@ import '../assist/chat_panel.dart';
 import '../assist/voice_button.dart';
 
 import '../core/document.dart';
+import '../core/fonts.dart';
 import '../core/file_dialog.dart';
 import '../core/native.dart';
 import '../core/paths.dart';
@@ -27,6 +28,8 @@ import '../draw/shape_editor.dart';
 import '../draw/shape_paint.dart';
 import 'doc_selection.dart';
 import 'page_dialogs.dart';
+import 'page_look.dart';
+import 'style_dialogs.dart';
 import '../core/print_preview.dart';
 import 'page_view.dart';
 import 'para_field.dart';
@@ -110,6 +113,9 @@ class WriterPageState extends State<WriterPage> {
   List<dynamic> _footer = [];
   Map<String, dynamic> _page = {};
   Map<String, dynamic> _stats = {};
+
+  /// Fonts and colours of the page styles, and which page uses which.
+  PageLooks _looks = PageLooks.empty;
   final Map<String, ParaController> _controllers = {};
   final Map<String, FocusNode> _focus = {};
   ParaRef _current = const ParaRef(0);
@@ -247,6 +253,7 @@ class WriterPageState extends State<WriterPage> {
       _footer = got['footer'] as List<dynamic>? ?? [];
       _page = got['page'] as Map<String, dynamic>;
       _stats = got['stats'] as Map<String, dynamic>;
+      _looks = PageLooks.fromJson(got);
       final live = <String>{};
       void sync(ParaRef ref, Map<String, dynamic> para) {
         live.add(ref.key);
@@ -1423,6 +1430,75 @@ class WriterPageState extends State<WriterPage> {
 
   void _setAlign(String align) => _format({'align': align});
 
+  /// The page (0-based, counted by page breaks) a paragraph is on; header
+  /// and footer count as the first page, where they are edited.
+  int _pageOf(ParaRef ref) {
+    if (!ref.isBody) return 0;
+    var page = 0;
+    for (var b = 0; b < ref.block && b < _blocks.length; b++) {
+      if ((_blocks[b] as Map<String, dynamic>)['type'] == 'page_break') page++;
+    }
+    return page;
+  }
+
+  /// Sets the font of the selected text (null: back to automatic).
+  void _setFont(String? font) => _format({
+        'patch': {'font': font},
+      });
+
+  /// Fonts and colours for the selection, whole paragraphs, the page's
+  /// style or the whole document.
+  Future<void> _fontsDialog() async {
+    final sel = _selected();
+    final page = _pageOf(sel.start.para);
+    final styleIndex = _looks.styleOf(page);
+    final style = styleIndex < _looks.names.length ? _looks.names[styleIndex] : null;
+    final attrs = _attrsAtSelection();
+    final got = _call('writer.page_styles') as Map<String, dynamic>?;
+    if (got == null) return;
+    final raw = ((got['page_styles'] as List<dynamic>?) ?? const []).cast<Map<String, dynamic>>();
+    final own = styleIndex < raw.length ? raw[styleIndex] : const <String, dynamic>{};
+    final defaults = (got['defaults'] as Map<String, dynamic>?) ?? const {};
+    final text = (attrs['font'] as String?, parseHexColor(attrs['color']));
+    final choice = await showFontsDialog(
+      context,
+      pageStyle: style,
+      values: {
+        FontScope.selection: text,
+        FontScope.paragraphs: text,
+        FontScope.pageStyle: (own['font'] as String?, parseHexColor(own['color'])),
+        FontScope.document: (defaults['font'] as String?, parseHexColor(defaults['color'])),
+      },
+    );
+    if (choice == null || !mounted) return;
+    final color = choice.color == null ? null : hexOfColor(choice.color!);
+    switch (choice.scope) {
+      case FontScope.selection:
+        if (choice.patch.isNotEmpty) _format({'patch': choice.patch}, sel);
+      case FontScope.paragraphs:
+        if (choice.patch.isEmpty) return;
+        final whole = DocRange(DocPos(sel.start.para, 0), DocPos(sel.end.para, _textOf(sel.end.para).length));
+        _format({'patch': choice.patch}, whole);
+      case FontScope.pageStyle:
+        _call('writer.page_style', {...own, 'old': style, 'name': style, 'font': choice.font, 'color': color});
+        _reload(keepRange: true);
+        _selectLater(sel);
+      case FontScope.document:
+        _call('writer.defaults', {'font': choice.font, 'color': color});
+        _reload(keepRange: true);
+        _selectLater(sel);
+    }
+  }
+
+  /// The page styles dialog for the page with the caret.
+  Future<void> _pageStyles() async {
+    final at = _current.isBody ? _current.block + 1 : null;
+    final outcome = await showPageStylesDialog(context, doc: _doc, page: _pageOf(_current), insertAt: at);
+    if (outcome == null || !mounted) return;
+    final newPage = outcome.newPageAt;
+    _reload(focus: newPage != null ? ParaRef(newPage + 1) : null);
+  }
+
   Future<void> _editLink() async {
     final sel = _selected();
     if (sel.isCollapsed) {
@@ -1675,7 +1751,7 @@ class WriterPageState extends State<WriterPage> {
                 children: [
                   for (var i = 0; i < sheets.length; i++) ...[
                     if (i > 0) SizedBox(height: narrow ? 8 : 24),
-                    _sheet(theme, i, sheets.length, sheets[i],
+                    _sheet(theme, i, sheets.length, sheets[i], _looks.forPage(i),
                         width: narrow ? double.infinity : pageWidth,
                         minHeight: narrow ? 0 : pageHeight,
                         margin: effMargin,
@@ -1691,10 +1767,10 @@ class WriterPageState extends State<WriterPage> {
   }
 
   /// One page: header, body blocks, footer (pushed to the bottom).
-  Widget _sheet(ThemeData theme, int index, int count, List<Widget> body,
+  Widget _sheet(ThemeData theme, int index, int count, List<Widget> body, PageLook look,
       {required double width, required double minHeight, required double margin, required bool shadow}) {
-    final header = _area(theme, 'header', index, count);
-    final footer = _area(theme, 'footer', index, count);
+    final header = _area(theme, 'header', index, count, look);
+    final footer = _area(theme, 'footer', index, count, look);
     final gap = areaGap * _scale;
     final estimate = _areaEstimate(_header) + _areaEstimate(_footer);
     final bodyMin = (minHeight - 2 * margin - estimate).clamp(0.0, double.infinity);
@@ -1716,7 +1792,7 @@ class WriterPageState extends State<WriterPage> {
                 onTapUp: (d) => _placeCaretAt(d.globalPosition),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: dark ? const Color(0xFF2B2B2B) : Colors.white,
+                    color: look.background ?? (dark ? const Color(0xFF2B2B2B) : Colors.white),
                     boxShadow: shadow ? const [BoxShadow(blurRadius: 6, color: Color(0x33000000))] : null,
                   ),
                 ),
@@ -1760,7 +1836,7 @@ class WriterPageState extends State<WriterPage> {
 
   /// The header or footer of a page: editable on the first page, a
   /// read-only copy with the page's field values on the others (tap to edit).
-  Widget? _area(ThemeData theme, String area, int index, int count) {
+  Widget? _area(ThemeData theme, String area, int index, int count, PageLook look) {
     final paras = (area == 'header' ? _header : _footer).cast<Map<String, dynamic>>();
     if (paras.isEmpty) return null;
     final guide = BorderSide(color: theme.colorScheme.outlineVariant, width: 1);
@@ -1771,7 +1847,7 @@ class WriterPageState extends State<WriterPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var i = 0; i < paras.length; i++)
-            _para(area == 'header' ? ParaRef.header(i) : ParaRef.footer(i), paras[i], labels[i], theme),
+            _para(area == 'header' ? ParaRef.header(i) : ParaRef.footer(i), paras[i], labels[i], theme, look: look),
         ],
       );
     } else {
@@ -1786,7 +1862,7 @@ class WriterPageState extends State<WriterPage> {
         onTap: () => _focusPara(area == 'header' ? const ParaRef.header(0) : const ParaRef.footer(0), 0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: staticParagraphs(paras, _scale, ink, page: index + 1, pages: count),
+          children: staticParagraphs(paras, _scale, ink, page: index + 1, pages: count, look: look),
         ),
       );
     }
@@ -1804,6 +1880,7 @@ class WriterPageState extends State<WriterPage> {
   List<List<Widget>> _buildSheets(ThemeData theme) {
     final sheets = <List<Widget>>[[]];
     final counters = List<int>.filled(10, 0);
+    var look = _looks.forPage(0);
     for (var b = 0; b < _blocks.length; b++) {
       final block = _blocks[b] as Map<String, dynamic>;
       switch (block['type']) {
@@ -1822,12 +1899,13 @@ class WriterPageState extends State<WriterPage> {
           } else {
             counters.fillRange(0, 10, 0);
           }
-          sheets.last.add(_para(ParaRef(b), block, label, theme));
+          sheets.last.add(_para(ParaRef(b), block, label, theme, look: look));
         case 'table':
           counters.fillRange(0, 10, 0);
-          sheets.last.add(_table(b, block, theme));
+          sheets.last.add(_table(b, block, theme, look));
         case 'page_break':
           sheets.add([]);
+          look = _looks.forPage(sheets.length - 1);
         case 'image' || 'diagram' || 'drawing':
           counters.fillRange(0, 10, 0);
           sheets.last.add(_frameBlock(b, block, theme));
@@ -1836,7 +1914,7 @@ class WriterPageState extends State<WriterPage> {
     return sheets;
   }
 
-  Widget _para(ParaRef ref, Map<String, dynamic> block, String? label, ThemeData theme) {
+  Widget _para(ParaRef ref, Map<String, dynamic> block, String? label, ThemeData theme, {PageLook look = PageLook.plain}) {
     final c = _controllers[ref.key];
     final f = _focus[ref.key];
     if (c == null || f == null) return const SizedBox.shrink();
@@ -1856,11 +1934,12 @@ class WriterPageState extends State<WriterPage> {
         page: this,
         indent: ((block['indent'] as num?) ?? 0).toDouble(),
         spaceBefore: ((block['space_before'] as num?) ?? 0).toDouble(),
+        look: look,
       ),
     );
   }
 
-  Widget _table(int b, Map<String, dynamic> block, ThemeData theme) {
+  Widget _table(int b, Map<String, dynamic> block, ThemeData theme, PageLook look) {
     final rows = block['rows'] as List<dynamic>;
     final borderless = block['borders'] == false;
     return Padding(
@@ -1880,7 +1959,7 @@ class WriterPageState extends State<WriterPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (var p = 0; p < paras.length; p++)
-                  _para(ParaRef(b, [r, c, p]), paras[p] as Map<String, dynamic>, null, theme),
+                  _para(ParaRef(b, [r, c, p]), paras[p] as Map<String, dynamic>, null, theme, look: look),
               ],
             ),
           );
@@ -1964,6 +2043,7 @@ class WriterPageState extends State<WriterPage> {
             toggle('code', Icons.code, 'Monospace'),
             toggle('superscript', Icons.superscript, 'Superscript (Ctrl+Shift+P)'),
             toggle('subscript', Icons.subscript, 'Subscript (Ctrl+Shift+B)'),
+            _fontMenu(attrs),
             _colorMenu('Text colour', Icons.format_color_text, _textColors, 'color'),
             _colorMenu('Highlight', Icons.border_color, _highlights, 'highlight'),
             PopupMenuButton<double?>(
@@ -2021,6 +2101,34 @@ class WriterPageState extends State<WriterPage> {
     );
   }
 
+  /// The font of the selection, with every bundled font, and the dialog
+  /// for fonts and colours at other scopes.
+  Widget _fontMenu(Map<String, dynamic> attrs) {
+    const more = '\u0000more', automatic = '\u0000auto';
+    final own = attrs['font'] as String?;
+    final known = documentFonts.any((f) => f.$1 == own);
+    // The font text without its own is drawn in, named in the tooltip.
+    final inherited = _looks.forPage(_pageOf(_current)).font ?? documentFonts.first.$1;
+    return PopupMenuButton<String>(
+      tooltip: '${t('Font')}: ${own ?? inherited}',
+      icon: const Icon(Icons.font_download_outlined),
+      itemBuilder: (_) => [
+        CheckedPopupMenuItem(value: automatic, checked: own == null, child: Text('${t('Automatic')} ($inherited)')),
+        const PopupMenuDivider(),
+        if (own != null && !known) CheckedPopupMenuItem(value: own, checked: true, child: Text(own)),
+        for (final (name, family) in documentFonts)
+          CheckedPopupMenuItem(value: name, checked: own == name, child: Text(name, style: TextStyle(fontFamily: family))),
+        const PopupMenuDivider(),
+        PopupMenuItem(value: more, child: Text(t('Fonts and colours…'))),
+      ],
+      onSelected: (v) => switch (v) {
+        more => _fontsDialog(),
+        automatic => _setFont(null),
+        _ => _setFont(v),
+      },
+    );
+  }
+
   Widget _pageMenu() {
     PopupMenuItem<String> item(String value, IconData icon, String label, {bool? checked, bool enabled = true}) =>
         PopupMenuItem(
@@ -2047,6 +2155,8 @@ class WriterPageState extends State<WriterPage> {
       ),
       itemBuilder: (_) => [
         item('setup', Icons.crop_portrait, t('Page setup…')),
+        item('styles', Icons.palette_outlined, t('Page styles…')),
+        item('fonts', Icons.format_color_text, t('Fonts and colours…')),
         item('header', Icons.vertical_align_top, t('Header'), checked: _header.isNotEmpty),
         item('footer', Icons.vertical_align_bottom, t('Footer'), checked: _footer.isNotEmpty),
         item('page_number', Icons.tag, t('Insert page number')),
@@ -2061,6 +2171,8 @@ class WriterPageState extends State<WriterPage> {
       ],
       onSelected: (v) => switch (v) {
         'setup' => _pageSetup(),
+        'styles' => _pageStyles(),
+        'fonts' => _fontsDialog(),
         'header' || 'footer' => _toggleArea(v),
         'page_number' || 'page_count' => _insertField(v),
         'letterhead' => _letterhead(),

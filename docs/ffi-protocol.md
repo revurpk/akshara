@@ -88,7 +88,7 @@ Formats: `{"kind": "general" | "number" (decimals, thousands) | "indian"
 
 | op | arguments | result |
 |---|---|---|
-| `writer.get` | `doc` | `{blocks, header, footer, page, paper, stats}` (`paper`: id of the matching paper size or `null`) |
+| `writer.get` | `doc` | `{blocks, header, footer, page, paper, stats, defaults, page_styles, first_style, page_style_of}` (`paper`: id of the matching paper size or `null`; the rest as for `writer.page_styles`) |
 | `writer.para` | `doc, para` | one paragraph |
 | `writer.stats` | `doc` | `{words, chars, chars_no_spaces, paragraphs, tables}` |
 | `writer.set_text` | `doc, para, text` | the core diffs and keeps formatting |
@@ -110,7 +110,12 @@ Formats: `{"kind": "general" | "number" (decimals, thousands) | "indian"
 | `writer.page` | `doc, width, height, margin` (points) | page size and margin (undoable) |
 | `writer.header` / `writer.footer` | `doc, on` | turns the header / footer on (one empty paragraph) or off |
 | `writer.letterhead` | `doc, name?, details?, contact?, align?, color?` | replaces header (name, address) and footer (contact) |
-| `writer.insert_table` / `writer.insert_page_break` / `writer.remove_block` | `doc, at, rows?, cols?` | |
+| `writer.insert_table` / `writer.insert_page_break` / `writer.remove_block` | `doc, at, rows?, cols?, style?` | a page break with `style` switches to that page style; without, the page keeps the style of the one before |
+| `writer.page_styles` | `doc` | `{defaults: {font?, color?}, page_styles: [{name, font?, color?, background?}], first_style, page_style_of}`: the document's default font and text colour, the page styles (the first is the fallback), the first page's style name or `null`, and the index of each page's style (one per forced page break, plus the first page) |
+| `writer.defaults` | `doc, font?, color?` | sets the document's default font and text colour (missing or `null`: none); undoable |
+| `writer.page_style` | `doc, old?, name, font?, color?, background?` | adds a page style, or changes the one named `old` (renaming updates its pages); `color` is the text colour, `background` the paper; undoable |
+| `writer.remove_page_style` | `doc, name` | removes a page style (not the first); its pages take the first |
+| `writer.set_page_style` | `doc, page, name` | gives page `page` (0-based) the style, and the pages after it up to the next break that names a style |
 | `writer.table` | `doc, block, rows: bool, at, count` (negative deletes) | |
 | `writer.find` | `doc, needle, match_case?` | `[{para, start, end}]` |
 | `writer.replace_all` | `doc, needle, replacement, match_case?` | count |
@@ -127,12 +132,13 @@ Blocks are serialised as `{"type": "paragraph", "kind": "heading",
 zero), `{"type": "table", "rows": [[[paragraph, ...], ...], ...],
 "col_widths": [...], "row_heights": [...], "borders": false}` (sizes in
 points, omitted when automatic; `borders` omitted when true) and
-`{"type": "page_break"}`, `{"type": "image", "image": id, "format":
+`{"type": "page_break", "style": "Cover"}` (`style` omitted when the page
+keeps the style), `{"type": "image", "image": id, "format":
 "png", "width", "height", "align", "description"}` (fetch the picture with
 `image.data`), `{"type": "diagram", "source", "width", "height", "align",
 "figure", "errors"}` and `{"type": "drawing", "width", "height", "align",
 "shapes": [...]}`. Run attributes: `bold italic underline strike code
-superscript subscript color highlight size link field` (`field`:
+superscript subscript color highlight size font link field` (`field`:
 `page_number` / `page_count`, the text being its last known value); false
 and null values are omitted. `header` and `footer` are lists of paragraphs
 (empty when absent).

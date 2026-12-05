@@ -127,8 +127,56 @@ struct Content {
     /// Footer paragraphs; empty when the document has no footer.
     footer: Vec<Paragraph>,
     page: PageSetup,
+    /// Font and colour of text that sets none.
+    defaults: TextDefaults,
+    /// Page styles; never empty, the first is the fallback.
+    page_styles: Vec<PageStyle>,
+    /// Style of the first page (`None` = the first style).
+    first_style: Option<String>,
     /// Last shape id handed out in drawing canvases.
     next_shape_id: u32,
+}
+
+impl Content {
+    fn style_index(&self, name: &str) -> Option<usize> {
+        self.page_styles.iter().position(|s| s.name == name)
+    }
+
+    /// Drops references to page styles that do not exist (pasted page
+    /// breaks from another document, removed styles).
+    fn fix_style_refs(&mut self) {
+        let names: Vec<String> = self.page_styles.iter().map(|s| s.name.clone()).collect();
+        let known = |n: &Option<String>| n.as_ref().is_none_or(|n| names.contains(n));
+        if !known(&self.first_style) {
+            self.first_style = None;
+        }
+        for b in &mut self.blocks {
+            if let Block::PageBreak { style } = b {
+                if !known(style) {
+                    *style = None;
+                }
+            }
+        }
+    }
+}
+
+/// Cleans a list of page styles: valid, unique names, at most
+/// [`MAX_PAGE_STYLES`], never empty.
+fn normalized_styles(styles: Vec<PageStyle>) -> Vec<PageStyle> {
+    let mut out: Vec<PageStyle> = Vec::new();
+    for mut s in styles {
+        let Some(name) = sanitize_style_name(&s.name) else { continue };
+        if out.len() >= MAX_PAGE_STYLES || out.iter().any(|o| o.name == name) {
+            continue;
+        }
+        s.name = name;
+        s.font = s.font.as_deref().and_then(sanitize_font);
+        out.push(s);
+    }
+    if out.is_empty() {
+        out.push(PageStyle::named(DEFAULT_PAGE_STYLE));
+    }
+    out
 }
 
 /// Gives every shape in every canvas a unique id; returns the last one.
@@ -269,7 +317,7 @@ impl Document {
                     p.normalize();
                 }
                 Block::Table(t) => t.normalize(),
-                Block::PageBreak => {}
+                Block::PageBreak { .. } => {}
                 Block::Image(p) => p.normalize(),
                 Block::Diagram(d) => d.normalize(),
                 Block::Drawing(c) => c.normalize(),
@@ -281,7 +329,7 @@ impl Document {
             blocks.push(Block::Paragraph(Paragraph::plain("")));
         }
         Document {
-            c: Content { blocks, next_shape_id, ..Default::default() },
+            c: Content { blocks, next_shape_id, page_styles: normalized_styles(Vec::new()), ..Default::default() },
             meta: Metadata::default(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -297,6 +345,19 @@ impl Document {
         self.c.page = if page.is_valid() { page } else { PageSetup::default() };
         self.c.header = normalized_area(header);
         self.c.footer = normalized_area(footer);
+        self
+    }
+
+    /// Sets the text defaults and page styles of a freshly built document,
+    /// without recording an undo step. Invalid or duplicate styles are
+    /// dropped and page breaks that name an unknown style keep the style
+    /// of the page before.
+    pub fn with_styles(mut self, defaults: TextDefaults, styles: Vec<PageStyle>, first: Option<String>) -> Self {
+        self.c.defaults = defaults;
+        self.c.defaults.normalize();
+        self.c.page_styles = normalized_styles(styles);
+        self.c.first_style = first;
+        self.c.fix_style_refs();
         self
     }
 
@@ -351,7 +412,7 @@ impl Document {
         let mut blocks = Vec::new();
         for i in 0..count.clamp(1, 500) {
             if i > 0 {
-                blocks.push(Block::PageBreak);
+                blocks.push(Block::page_break());
             }
             blocks.push(Block::Paragraph(Paragraph::with_kind(ParaKind::Heading { level: 2 }, "")));
             blocks.push(Block::Paragraph(Paragraph::plain("")));
@@ -429,7 +490,7 @@ impl Document {
         let mut index = 0;
         while index < total {
             if !blocks.is_empty() {
-                blocks.push(Block::PageBreak);
+                blocks.push(Block::page_break());
             }
             let mut rows = vec![vec![vec![Paragraph::plain("")]; col_widths.len()]; row_heights.len()];
             for &r in &label_rows {
@@ -509,7 +570,7 @@ impl Document {
     /// Number of pages as given by forced page breaks (the core does not lay
     /// out text, so overflowing pages are not counted).
     pub fn page_count(&self) -> usize {
-        1 + self.c.blocks.iter().filter(|b| matches!(b, Block::PageBreak)).count()
+        1 + self.c.blocks.iter().filter(|b| matches!(b, Block::PageBreak { .. })).count()
     }
 
     /// Whether the document changed since it was created, loaded or saved.
@@ -542,7 +603,7 @@ impl Document {
                         out.push(cells.join("\t"));
                     }
                 }
-                Block::PageBreak => out.push("\u{c}".into()),
+                Block::PageBreak { .. } => out.push("\u{c}".into()),
                 Block::Image(p) => out.push(p.description.clone()),
                 Block::Diagram(d) => out.push(d.source.clone()),
                 Block::Drawing(c) => out.extend(c.shapes.iter().filter(|s| !s.text.is_empty()).map(|s| s.text.clone())),
@@ -571,7 +632,7 @@ impl Document {
                         count(p);
                     }
                 }
-                Block::PageBreak | Block::Image(_) | Block::Diagram(_) | Block::Drawing(_) => {}
+                Block::PageBreak { .. } | Block::Image(_) | Block::Diagram(_) | Block::Drawing(_) => {}
             }
         }
         stats.tables = self.c.blocks.iter().filter(|b| matches!(b, Block::Table(_))).count();
@@ -631,6 +692,9 @@ impl Document {
     fn try_edit(&mut self, kind: EditKind, f: impl FnOnce(&mut Content) -> Result<()>) -> Result<bool> {
         let mut c = self.c.clone();
         f(&mut c)?;
+        if kind == EditKind::Other {
+            c.fix_style_refs();
+        }
         if c.blocks.len() > MAX_BLOCKS || c.header.len() + c.footer.len() > MAX_AREA_PARAGRAPHS {
             return Err(OdfError::limit("document has too many blocks"));
         }
@@ -812,7 +876,7 @@ impl Document {
                 if r.block == 0 || !matches!(self.c.blocks.get(r.block - 1), Some(Block::Paragraph(_))) {
                     // Backspace after a table or page break removes a page break,
                     // otherwise does nothing.
-                    if r.block > 0 && matches!(self.c.blocks.get(r.block - 1), Some(Block::PageBreak)) {
+                    if r.block > 0 && matches!(self.c.blocks.get(r.block - 1), Some(Block::PageBreak { .. })) {
                         self.edit(EditKind::Other, |c| {
                             c.blocks.remove(r.block - 1);
                             Ok(())
@@ -918,6 +982,154 @@ impl Document {
     }
 
     // ---- page setup, header and footer ---------------------------------------------
+
+    // ---- fonts, colours and page styles --------------------------------------------
+
+    /// Font and colour of text that sets none, for the whole document.
+    pub fn defaults(&self) -> &TextDefaults {
+        &self.c.defaults
+    }
+
+    /// Sets the document's default font and text colour (one undo step).
+    pub fn set_defaults(&mut self, defaults: TextDefaults) -> Result<()> {
+        let mut defaults = defaults;
+        defaults.normalize();
+        self.edit(EditKind::Other, |c| {
+            c.defaults = defaults;
+            Ok(())
+        })
+    }
+
+    /// The page styles; the first is the fallback and cannot be removed.
+    pub fn page_styles(&self) -> &[PageStyle] {
+        &self.c.page_styles
+    }
+
+    /// Name of the first page's style (`None` = the first style).
+    pub fn first_page_style(&self) -> Option<&str> {
+        self.c.first_style.as_deref()
+    }
+
+    /// Adds a page style (`old` = `None`) or changes the one named `old`;
+    /// renaming it updates the pages that use it. One undo step.
+    pub fn put_page_style(&mut self, old: Option<&str>, style: PageStyle) -> Result<()> {
+        let name = sanitize_style_name(&style.name).ok_or_else(|| bad("a page style needs a name"))?;
+        let style = PageStyle { name: name.clone(), font: style.font.as_deref().and_then(sanitize_font), ..style };
+        self.edit(EditKind::Other, |c| {
+            let at = match old {
+                Some(old) => Some(c.style_index(old).ok_or_else(|| bad(format!("there is no page style '{old}'")))?),
+                None => None,
+            };
+            if c.page_styles.iter().enumerate().any(|(i, s)| s.name == name && Some(i) != at) {
+                return Err(bad(format!("there already is a page style '{name}'")));
+            }
+            match at {
+                Some(i) => {
+                    let old_name = std::mem::replace(&mut c.page_styles[i], style).name;
+                    if old_name != name {
+                        let rename = |n: &mut Option<String>| {
+                            if n.as_deref() == Some(old_name.as_str()) {
+                                *n = Some(name.clone());
+                            }
+                        };
+                        rename(&mut c.first_style);
+                        for b in &mut c.blocks {
+                            if let Block::PageBreak { style } = b {
+                                rename(style);
+                            }
+                        }
+                    }
+                }
+                None if c.page_styles.len() >= MAX_PAGE_STYLES => {
+                    return Err(OdfError::limit(format!("a document can have at most {MAX_PAGE_STYLES} page styles")));
+                }
+                None => c.page_styles.push(style),
+            }
+            Ok(())
+        })
+    }
+
+    /// Removes a page style (not the first); its pages take the first
+    /// style. One undo step.
+    pub fn remove_page_style(&mut self, name: &str) -> Result<()> {
+        self.edit(EditKind::Other, |c| {
+            match c.style_index(name) {
+                Some(0) => return Err(bad("the first page style cannot be removed")),
+                Some(i) => c.page_styles.remove(i),
+                None => return Err(bad(format!("there is no page style '{name}'"))),
+            };
+            let fallback = c.page_styles[0].name.clone();
+            if c.first_style.as_deref() == Some(name) {
+                c.first_style = None;
+            }
+            for b in &mut c.blocks {
+                if let Block::PageBreak { style } = b {
+                    if style.as_deref() == Some(name) {
+                        *style = Some(fallback.clone());
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Gives page `page` (0-based, counted by forced page breaks) and the
+    /// pages after it, up to the next break that names a style, the style
+    /// `name`. One undo step.
+    pub fn set_page_style_at(&mut self, page: usize, name: &str) -> Result<()> {
+        if self.c.style_index(name).is_none() {
+            return Err(bad(format!("there is no page style '{name}'")));
+        }
+        self.edit(EditKind::Other, |c| {
+            if page == 0 {
+                c.first_style = Some(name.to_owned());
+                return Ok(());
+            }
+            let style = c
+                .blocks
+                .iter_mut()
+                .filter_map(|b| match b {
+                    Block::PageBreak { style } => Some(style),
+                    _ => None,
+                })
+                .nth(page - 1)
+                .ok_or_else(|| bad(format!("there is no page {}", page + 1)))?;
+            *style = Some(name.to_owned());
+            Ok(())
+        })
+    }
+
+    /// Index into [`Document::page_styles`] of the style of each page
+    /// (one entry per forced page break, plus the first page).
+    pub fn page_style_indices(&self) -> Vec<usize> {
+        let c = &self.c;
+        let mut current = c.first_style.as_deref().and_then(|n| c.style_index(n)).unwrap_or(0);
+        let mut out = vec![current];
+        for b in &c.blocks {
+            if let Block::PageBreak { style } = b {
+                current = style.as_deref().and_then(|n| c.style_index(n)).unwrap_or(current);
+                out.push(current);
+            }
+        }
+        out
+    }
+
+    /// The page style of every top-level block: the style of the page the
+    /// block starts on (a page break belongs to the page it starts).
+    pub fn block_page_styles(&self) -> Vec<&PageStyle> {
+        let pages = self.page_style_indices();
+        let mut page = 0;
+        self.c
+            .blocks
+            .iter()
+            .map(|b| {
+                if matches!(b, Block::PageBreak { .. }) {
+                    page += 1;
+                }
+                &self.c.page_styles[pages[page]]
+            })
+            .collect()
+    }
 
     /// Changes the page size and margins (one undo step).
     pub fn set_page(&mut self, page: PageSetup) -> Result<()> {
@@ -1185,7 +1397,7 @@ impl Document {
                         }
                     }
                 }
-                Block::PageBreak | Block::Image(_) | Block::Diagram(_) | Block::Drawing(_) => {}
+                Block::PageBreak { .. } | Block::Image(_) | Block::Diagram(_) | Block::Drawing(_) => {}
             }
         }
     }

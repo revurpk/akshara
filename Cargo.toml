@@ -6,10 +6,12 @@ exclude = ["third_party/teltools"]
 default-members = ["crates/odf", "crates/math", "crates/calc", "crates/writer", "crates/draw", "crates/voice", "crates/ai", "crates/pdf", "crates/release", "crates/ffi", "crates/indic"]
 
 [workspace.package]
-version = "0.3.11"
+version = "0.3.12"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.92"
+# Nothing here goes to crates.io.
+publish = false
 
 [workspace.dependencies]
 office-odf = { path = "crates/odf" }

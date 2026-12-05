@@ -46,8 +46,9 @@ pub use document::{
     MAX_PARAGRAPH_LEN, MAX_UNDO,
 };
 pub use model::{
-    label_sheet, paper_size, sanitize_link, Align, AttrPatch, Block, Canvas, Diagram, Field, LabelSheet, Letterhead, PageSetup, PaperKind,
-    PaperSize, ParaKind, Paragraph, Picture, Run, Stats, Table, TextAttrs, LABEL_SHEETS, PAPER_SIZES,
+    label_sheet, paper_size, sanitize_font, sanitize_link, sanitize_style_name, Align, AttrPatch, Block, Canvas, Diagram, Field, LabelSheet,
+    Letterhead, PageSetup, PageStyle, PaperKind, PaperSize, ParaKind, Paragraph, Picture, Run, Stats, Table, TextAttrs, TextDefaults,
+    DEFAULT_PAGE_STYLE, LABEL_SHEETS, MAX_PAGE_STYLES, PAPER_SIZES,
 };
 pub use docx::{load_docx, save_docx};
 pub use odt::{load_odt, save_odt};

@@ -8,13 +8,10 @@ import '../core/fonts.dart';
 import '../core/translit.dart';
 import 'doc_selection.dart';
 import '../l10n/l10n.dart';
+import 'page_look.dart';
 import 'writer_page.dart';
 
-Color? _parseColor(Object? hex) {
-  if (hex is! String || hex.length != 7) return null;
-  final v = int.tryParse(hex.substring(1), radix: 16);
-  return v == null ? null : Color(0xFF000000 | v);
-}
+Color? _parseColor(Object? hex) => parseHexColor(hex);
 
 // Characters the bundled Noto fonts have superscript / subscript glyphs for
 // (their `sups` / `subs` features). Those are drawn with the feature at full
@@ -91,11 +88,13 @@ TextStyle runStyle(
   final size = run['size'] is num ? (run['size'] as num).toDouble() * (baseSize / 12) : baseSize;
   final sup = run['superscript'] == true, sub = run['subscript'] == true;
   final highlight = _parseColor(run['highlight']) ?? (shadeFields && run['field'] != null ? fieldShade : null);
+  final font = run['font'];
   return TextStyle(
     fontWeight: run['bold'] == true ? FontWeight.bold : null,
     fontStyle: run['italic'] == true ? FontStyle.italic : null,
     decoration: decorations.isEmpty ? null : TextDecoration.combine(decorations),
-    fontFamily: run['code'] == true ? monoFont : null,
+    fontFamily: run['code'] == true ? monoFont : (font is String ? fontFamilyOf(font) : null),
+    fontFamilyFallback: run['code'] != true && font is String ? namedFontFallback : null,
     color: _parseColor(run['color']) ?? (run['link'] != null ? linkColor : null),
     backgroundColor: highlight,
     fontSize: (sup || sub) && !fontRaises ? size * 0.65 : size,
@@ -237,6 +236,7 @@ class ParaField extends StatefulWidget {
     required this.page,
     this.indent = 0,
     this.spaceBefore = 0,
+    this.look = PageLook.plain,
   });
 
   final ParaRef paraRef;
@@ -252,6 +252,9 @@ class ParaField extends StatefulWidget {
   /// Left indent and space above, in points.
   final double indent;
   final double spaceBefore;
+
+  /// Font and colours of the page the paragraph is on.
+  final PageLook look;
 
   @override
   State<ParaField> createState() => _ParaFieldState();
@@ -470,12 +473,7 @@ class _ParaFieldState extends State<ParaField> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final base = _style(theme);
-    final style = base.copyWith(
-      color: theme.colorScheme.onSurface,
-      fontFamily: base.fontFamily ?? docFont,
-      fontFamilyFallback: docFallback,
-    );
+    final style = widget.look.apply(_style(theme), theme.colorScheme.onSurface);
     final isHeading = widget.kind == 'heading' || widget.kind == 'title';
     // The page's selection is painted here instead of the text field's own,
     // so it looks the same within and across paragraphs.

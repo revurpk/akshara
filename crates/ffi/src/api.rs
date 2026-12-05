@@ -11,13 +11,16 @@ use office_draw::model::ops as shape_ops;
 use office_draw::{Drawing, DrawingKind, HAlign as ShapeAlign, Image, Layout, Shape, ShapeKind, ShapePatch, VAlign, ZOrder};
 use office_indic::Script;
 use office_math::Formula;
-use office_odf::{read_file_limited, write_file_atomic, write_private_file, Limits, OdfError, Rgb};
+use office_odf::{Limits, OdfError, Rgb};
 use office_writer::{
-    self as writer, Align, Area, AttrPatch, Block, Document, Field, Letterhead, PageSetup, ParaKind, ParaRef, Pos, RangeFormat, Table,
+    self as writer, Align, Area, AttrPatch, Block, Document, Field, Letterhead, PageSetup, PageStyle, ParaKind, ParaRef, Pos, RangeFormat, Table,
+    TextDefaults,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::cell::Cell;
+use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// An open document.
@@ -312,7 +315,24 @@ fn attr_patch(v: &Value) -> R<AttrPatch> {
             Some(Value::String(s)) => Some(Some(s.clone())),
             Some(_) => return Err(bad("link must be a string or null")),
         },
+        font: o.get("font").map(opt_font).transpose()?,
     })
+}
+
+/// A font family name, or null for "none of its own".
+fn opt_font(v: &Value) -> R<Option<String>> {
+    match v {
+        Value::Null => Ok(None),
+        Value::String(s) => Ok(writer::sanitize_font(s)),
+        _ => Err(bad("font must be a string or null")),
+    }
+}
+
+/// Optional `font` and colour fields of an object (missing = none).
+fn font_and_color(a: &Args, color_key: &str) -> R<(Option<String>, Option<Rgb>)> {
+    let font = a.0.get("font").map(opt_font).transpose()?.flatten();
+    let c = a.0.get(color_key).map(color).transpose()?.flatten();
+    Ok((font, c))
 }
 
 fn para_kind(v: &Value) -> R<ParaKind> {
@@ -546,6 +566,26 @@ const MAX_TRANSLIT_LEN: usize = 4 << 20;
 // ---- registry ---------------------------------------------------------------
 
 impl Registry {
+    /// Inserts a picture that was read before the registry was locked
+    /// (`writer.insert_image`, `shapes.insert_image`).
+    fn insert_image(&mut self, op: &str, a: &Args, image: Image) -> R<Value> {
+        if op == "writer.insert_image" {
+            let at = a.usize("at")?;
+            let d = self.writer(a)?;
+            let page = *d.page();
+            let picture = writer::Picture::new(image, (page.width - 2.0 * page.margin).max(72.0));
+            d.insert_block(at, Block::Image(picture))?;
+            return Ok(Value::Null);
+        }
+        let max_w = opt_f32(a.0, "max_w")?.unwrap_or(400.0);
+        let max_h = opt_f32(a.0, "max_h")?.unwrap_or(300.0);
+        let (w, h) = image.fit_size(max_w, max_h);
+        let x = opt_f32(a.0, "x")?.unwrap_or(36.0);
+        let y = opt_f32(a.0, "y")?.unwrap_or(36.0);
+        let shape = Shape::new(ShapeKind::Image { image }, x, y, w, h);
+        Ok(json!(self.edit_shapes(a, false, |v, next| shape_ops::add(v, vec![shape], next))?.first()))
+    }
+
     fn insert(&mut self, doc: Doc) -> R<Value> {
         if self.docs.len() >= MAX_OPEN_DOCS {
             return Err(OdfError::limit("too many open documents"));
@@ -1007,6 +1047,10 @@ impl Registry {
                     "footer": to_value(&d.footer()),
                     "page": to_value(d.page()),
                     "paper": d.page().paper().map(|p| p.id),
+                    "defaults": to_value(d.defaults()),
+                    "page_styles": to_value(&d.page_styles()),
+                    "first_style": d.first_page_style(),
+                    "page_style_of": d.page_style_indices(),
                     "stats": to_value(&d.stats()),
                 }))
             }
@@ -1186,7 +1230,46 @@ impl Registry {
             }
             "writer.insert_page_break" => {
                 let at = a.usize("at")?;
-                self.writer(&a)?.insert_block(at, Block::PageBreak)?;
+                let style = a.opt_str("style").map(str::to_owned);
+                let d = self.writer(&a)?;
+                if let Some(name) = &style {
+                    if !d.page_styles().iter().any(|s| &s.name == name) {
+                        return Err(bad(format!("there is no page style '{name}'")));
+                    }
+                }
+                d.insert_block(at, Block::PageBreak { style })?;
+                Ok(Value::Null)
+            }
+            "writer.page_styles" => {
+                let d = self.writer(&a)?;
+                Ok(json!({
+                    "defaults": to_value(d.defaults()),
+                    "page_styles": to_value(&d.page_styles()),
+                    "first_style": d.first_page_style(),
+                    "page_style_of": d.page_style_indices(),
+                }))
+            }
+            "writer.defaults" => {
+                let (font, color) = font_and_color(&a, "color")?;
+                self.writer(&a)?.set_defaults(TextDefaults { font, color })?;
+                Ok(Value::Null)
+            }
+            "writer.page_style" => {
+                let (font, text_color) = font_and_color(&a, "color")?;
+                let background = a.0.get("background").map(color).transpose()?.flatten();
+                let style = PageStyle { name: a.str("name")?.to_owned(), font, color: text_color, background };
+                let old = a.opt_str("old").map(str::to_owned);
+                self.writer(&a)?.put_page_style(old.as_deref(), style)?;
+                Ok(Value::Null)
+            }
+            "writer.remove_page_style" => {
+                let name = a.str("name")?.to_owned();
+                self.writer(&a)?.remove_page_style(&name)?;
+                Ok(Value::Null)
+            }
+            "writer.set_page_style" => {
+                let (page, name) = (a.usize("page")?, a.str("name")?.to_owned());
+                self.writer(&a)?.set_page_style_at(page, &name)?;
                 Ok(Value::Null)
             }
             "writer.remove_block" => {
@@ -1219,15 +1302,6 @@ impl Registry {
             }
             "writer.export_html" => Ok(json!(writer::export::to_html(self.writer(&a)?))),
 
-            "writer.insert_image" => {
-                let at = a.usize("at")?;
-                let image = read_image(a.str("path")?, &self.limits)?;
-                let d = self.writer(&a)?;
-                let page = *d.page();
-                let picture = writer::Picture::new(image, (page.width - 2.0 * page.margin).max(72.0));
-                d.insert_block(at, Block::Image(picture))?;
-                Ok(Value::Null)
-            }
             "writer.insert_diagram" => {
                 let at = a.usize("at")?;
                 let source = a.str("source")?.to_owned();
@@ -1428,16 +1502,6 @@ impl Registry {
                 }
                 Ok(json!(self.edit_shapes(&a, false, |v, next| shape_ops::add(v, shapes, next))?))
             }
-            "shapes.insert_image" => {
-                let image = read_image(a.str("path")?, &self.limits)?;
-                let max_w = opt_f32(a.0, "max_w")?.unwrap_or(400.0);
-                let max_h = opt_f32(a.0, "max_h")?.unwrap_or(300.0);
-                let (w, h) = image.fit_size(max_w, max_h);
-                let x = opt_f32(a.0, "x")?.unwrap_or(36.0);
-                let y = opt_f32(a.0, "y")?.unwrap_or(36.0);
-                let shape = Shape::new(ShapeKind::Image { image }, x, y, w, h);
-                Ok(json!(self.edit_shapes(&a, false, |v, next| shape_ops::add(v, vec![shape], next))?.first()))
-            }
 
             // ---- math ----
             "math.get" => {
@@ -1469,11 +1533,65 @@ impl Registry {
     }
 }
 
+thread_local! {
+    /// How many registry guards this thread holds.
+    static LOCKED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// The locked registry. While a guard lives, this thread must not wait for
+/// files or the network: every other call into the core would wait too.
+/// Debug builds (and so the tests) check that at every file access below.
+struct RegistryGuard(MutexGuard<'static, Registry>);
+
+impl Deref for RegistryGuard {
+    type Target = Registry;
+    fn deref(&self) -> &Registry {
+        &self.0
+    }
+}
+
+impl DerefMut for RegistryGuard {
+    fn deref_mut(&mut self) -> &mut Registry {
+        &mut self.0
+    }
+}
+
+impl Drop for RegistryGuard {
+    fn drop(&mut self) {
+        LOCKED.with(|l| l.set(l.get().saturating_sub(1)));
+    }
+}
+
 /// The open documents. Never hold this while waiting for files, the network
 /// or a slow picture: the UI needs it all the time.
-fn registry() -> MutexGuard<'static, Registry> {
+fn registry() -> RegistryGuard {
     static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
-    REGISTRY.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    let guard = REGISTRY.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    LOCKED.with(|l| l.set(l.get() + 1));
+    RegistryGuard(guard)
+}
+
+/// Fails (in debug builds) if this thread holds the registry lock: file
+/// access must happen before locking or after unlocking.
+fn assert_unlocked(what: &str) {
+    debug_assert_eq!(LOCKED.with(Cell::get), 0, "{what} while the document registry is locked");
+}
+
+// The file functions of this crate, checked by `assert_unlocked`.
+
+fn read_file_limited(path: &Path, limits: &Limits) -> R<Vec<u8>> {
+    assert_unlocked("a file is read");
+    office_odf::read_file_limited(path, limits)
+}
+
+fn write_file_atomic(path: &Path, bytes: &[u8]) -> R<()> {
+    assert_unlocked("a file is written");
+    office_odf::write_file_atomic(path, bytes)
+}
+
+fn write_private_file(path: &Path, bytes: &[u8]) -> R<()> {
+    assert_unlocked("a file is written");
+    office_odf::write_private_file(path, bytes)
 }
 
 /// Ends a save, also after an error or a panic. Unless it succeeded, the
@@ -1613,7 +1731,15 @@ fn run(req: &Value) -> R<Value> {
         }
         "file_text" => {
             let limits = registry().limits.clone();
+            assert_unlocked("a file is read");
             Ok(json!({ "text": crate::file_text::read(a.str("path")?, &limits)? }))
+        }
+        "writer.insert_image" | "shapes.insert_image" => {
+            // Read (and decode) the file first: the registry must not stay
+            // locked while a slow disk or network share delivers it.
+            let limits = registry().limits.clone();
+            let image = read_image(a.str("path")?, &limits)?;
+            registry().insert_image(op, &a, image)
         }
         "svg_to_png" => {
             let limits = registry().limits.clone();
@@ -1634,6 +1760,7 @@ fn run(req: &Value) -> R<Value> {
         }
         "release.check_file" => {
             let release = verify_release(&a)?;
+            assert_unlocked("a file is read");
             let name = release.check_file(Path::new(a.str("path")?)).map_err(|e| match e {
                 office_release::Error::Io(e) => OdfError::Io(std::io::Error::other(e)),
                 e => bad(e.to_string()),
@@ -1670,4 +1797,26 @@ pub fn handle(request: &[u8]) -> Vec<u8> {
         Err(_) => json!({ "ok": false, "error": { "kind": "internal", "message": "internal error" } }),
     };
     value.to_string().into_bytes()
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "while the document registry is locked")]
+    fn file_access_while_the_registry_is_locked_is_caught() {
+        let _guard = registry();
+        let _ = read_file_limited(Path::new("never-read"), &Limits::default());
+    }
+
+    #[test]
+    fn the_lock_count_follows_the_guards() {
+        {
+            let _a = registry();
+            assert_eq!(LOCKED.with(Cell::get), 1);
+        }
+        assert_eq!(LOCKED.with(Cell::get), 0);
+        assert_unlocked("nothing");
+    }
 }

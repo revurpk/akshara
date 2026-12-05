@@ -126,7 +126,7 @@ void main() {
     await tester.pumpWidget(host(WriterPage(doc: doc)));
     await tester.pumpAndSettle();
     // Turn the header on from the Page layout menu, type, add a page number.
-    await tester.tap(find.byTooltip('Page layout'));
+    await tapTool(tester, 'Page layout');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Header'));
     await tester.pumpAndSettle();
@@ -138,7 +138,7 @@ void main() {
     await tester.pumpAndSettle();
     final headerController = tester.widget<TextField>(find.descendant(of: header, matching: find.byType(TextField))).controller!;
     headerController.selection = const TextSelection.collapsed(offset: 5);
-    await tester.tap(find.byTooltip('Page layout'));
+    await tapTool(tester, 'Page layout');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Insert page number'));
     await tester.pumpAndSettle();
@@ -168,6 +168,56 @@ void main() {
     expect(got['blocks'][0]['runs'][1]['superscript'], true);
   }, skip: skip != null);
 
+  testWidgets('writer: fonts and page styles show on the page and in print', (tester) async {
+    final doc = newDoc(DocKind.writer);
+    final h = doc.handle;
+    core({'op': 'writer.set_text', 'doc': h, 'para': {'block': 0}, 'text': 'Hello'});
+    core({'op': 'writer.page_style', 'doc': h, 'name': 'Cover', 'font': 'Noto Sans', 'background': '#fff4d6'});
+    core({'op': 'writer.insert_page_break', 'doc': h, 'at': 1, 'style': 'Cover'});
+    await tester.pumpWidget(host(WriterPage(doc: doc)));
+    await tester.pumpAndSettle();
+    const cream = Color(0xFFFFF4D6);
+    bool creamPaper(Widget w) => w is DecoratedBox && (w.decoration as BoxDecoration).color == cream;
+    expect(find.byWidgetPredicate(creamPaper), findsOneWidget, reason: 'only the second page is cream');
+
+    // The toolbar's font menu sets the font of the selected text.
+    final field = find.descendant(of: find.byKey(const ValueKey('para-0')), matching: find.byType(TextField));
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    tester.widget<TextField>(field).controller!.selection = const TextSelection(baseOffset: 0, extentOffset: 5);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.font_download_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Noto Sans Tamil').last);
+    await tester.pumpAndSettle();
+    var got = core({'op': 'writer.get', 'doc': h}) as Map<String, dynamic>;
+    expect(got['blocks'][0]['runs'][0]['font'], 'Noto Sans Tamil');
+
+    // The page styles dialog gives the first page the Cover style.
+    await tapTool(tester, 'Page layout');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Page styles…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cover'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use for this page'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    got = core({'op': 'writer.get', 'doc': h}) as Map<String, dynamic>;
+    expect(got['first_style'], 'Cover');
+    expect(find.byWidgetPredicate(creamPaper), findsNWidgets(2));
+
+    // Printed pages have the style's paper colour.
+    await tapTool(tester, 'Print (Ctrl+P)');
+    await tester.pumpAndSettle();
+    final printed = find.descendant(
+      of: find.byType(PrintPreview),
+      matching: find.byWidgetPredicate((w) => w is Container && w.color == cream),
+    );
+    expect(printed, findsWidgets);
+  }, skip: skip != null);
+
   testWidgets('writer: label sheets render and paginate in the print preview', (tester) async {
     final r = core({'op': 'new_labels', 'sheet': 'l7163', 'text': List.generate(20, (i) => 'Name $i\nTown').join('\n\n'), 'same': false})
         as Map<String, dynamic>;
@@ -175,7 +225,7 @@ void main() {
     await tester.pumpWidget(host(WriterPage(doc: doc)));
     await tester.pumpAndSettle();
     expect(find.byType(Table), findsNWidgets(2), reason: '14 labels per sheet, 20 labels');
-    await tester.tap(find.byTooltip('Print (Ctrl+P)'));
+    await tapTool(tester, 'Print (Ctrl+P)');
     await tester.pumpAndSettle();
     expect(find.byType(PrintPreview), findsOneWidget);
     expect(find.text('2 page(s)'), findsOneWidget);
@@ -206,7 +256,7 @@ void main() {
     int? created;
     await tester.pumpWidget(host(WriterPage(doc: doc, onNewDocument: (h) => created = h)));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Page layout'));
+    await tapTool(tester, 'Page layout');
     await tester.pumpAndSettle();
     await tester.tap(find.text('New envelope…'));
     await tester.pumpAndSettle();
@@ -231,7 +281,7 @@ void main() {
     core({'op': 'calc.set_input', 'doc': doc.handle, 'sheet': 1, 'cell': 'B2', 'text': '=6*7'});
     await tester.pumpWidget(host(CalcPage(doc: doc)));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Print (Ctrl+P)'));
+    await tapTool(tester, 'Print (Ctrl+P)');
     await tester.pumpAndSettle();
     expect(find.byType(PrintPreview), findsOneWidget);
     expect(find.text('3 page(s)'), findsOneWidget);
@@ -248,7 +298,7 @@ void main() {
     await tester.pumpAndSettle();
     var page = core({'op': 'calc.page', 'doc': doc.handle}) as Map<String, dynamic>;
     expect((page['width'] as num) > (page['height'] as num), isTrue);
-    await tester.tap(find.byTooltip('Print (Ctrl+P)'));
+    await tapTool(tester, 'Print (Ctrl+P)');
     await tester.pumpAndSettle();
     expect(find.text('2 page(s)'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
@@ -258,7 +308,7 @@ void main() {
     page = core({'op': 'calc.page', 'doc': doc.handle}) as Map<String, dynamic>;
     core({'op': 'calc.set_page', 'doc': doc.handle, 'width': page['height'], 'height': page['width'], 'margin': page['margin'],
         'fit_width': true, 'header_footer': false});
-    await tester.tap(find.byTooltip('Print (Ctrl+P)'));
+    await tapTool(tester, 'Print (Ctrl+P)');
     await tester.pumpAndSettle();
     expect(find.text('2 page(s)'), findsOneWidget);
     expect(find.descendant(of: find.byType(PrintPreview), matching: find.text('Second')), findsNothing);
@@ -300,7 +350,7 @@ void main() {
     ]});
     await tester.pumpWidget(host(CalcPage(doc: doc)));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Print (Ctrl+P)'));
+    await tapTool(tester, 'Print (Ctrl+P)');
     await tester.pumpAndSettle();
     expect(find.text('3 page(s)'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
@@ -314,7 +364,7 @@ void main() {
     await tester.pumpAndSettle();
     final area = core({'op': 'calc.print_area', 'doc': doc.handle, 'sheet': 0}) as Map<String, dynamic>;
     expect(area, {'range': 'A1:B30', 'repeat_rows': '1'});
-    await tester.tap(find.byTooltip('Print (Ctrl+P)'));
+    await tapTool(tester, 'Print (Ctrl+P)');
     await tester.pumpAndSettle();
     expect(find.text('1 page(s)'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
@@ -326,7 +376,7 @@ void main() {
     final doc = OpenDoc(r['doc'] as int, DocKind.math, null);
     await tester.pumpWidget(host(MathPage(doc: doc)));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Print (Ctrl+P)'));
+    await tapTool(tester, 'Print (Ctrl+P)');
     await tester.pumpAndSettle();
     expect(find.text('1 page(s)'), findsOneWidget);
     expect(find.descendant(of: find.byType(PrintPreview), matching: find.byType(MathView)), findsWidgets);
@@ -431,4 +481,13 @@ void main() {
       expect(tester.takeException(), isNull, reason: src);
     }
   }, skip: skip != null);
+}
+
+/// Taps a toolbar button, scrolling the (horizontally scrolling) toolbar
+/// to it first when the window is too narrow to show it.
+Future<void> tapTool(WidgetTester tester, String tooltip) async {
+  final button = find.byTooltip(tooltip);
+  await tester.ensureVisible(button);
+  await tester.pumpAndSettle();
+  await tester.tap(button);
 }

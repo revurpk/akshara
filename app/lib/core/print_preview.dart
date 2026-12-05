@@ -68,6 +68,7 @@ class PrintJob {
     this.paper,
     this.title,
     this.repeats = const {},
+    this.paperColor,
   });
 
   final double width;
@@ -87,6 +88,10 @@ class PrintJob {
   /// Units printed at the top of every page of a group (see
   /// [PrintUnit.group]).
   final Map<String, List<PrintUnit>> repeats;
+
+  /// Colour of a page's paper, from the section of its first unit (Writer
+  /// page styles); null means white.
+  final Color? Function(String? section)? paperColor;
 }
 
 /// Shows the print preview. With [pdfOnly] the action is "Export as PDF".
@@ -246,7 +251,7 @@ class _PrintPreviewState extends State<PrintPreview> {
       child: Container(
         width: src.width,
         height: src.height,
-        color: const Color(0xFFFFFFFF),
+        color: src.paperColor?.call(section) ?? const Color(0xFFFFFFFF),
         padding: EdgeInsets.all(src.margin),
         child: DefaultTextStyle(
           style: const TextStyle(color: Color(0xFF000000)),

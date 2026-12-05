@@ -4,6 +4,7 @@ description = "C ABI bridge between the Akshara Rust cores and the Flutter UI (J
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 [lib]

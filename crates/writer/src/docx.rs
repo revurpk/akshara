@@ -47,6 +47,7 @@ struct RunProps {
     color: Option<Option<Rgb>>,
     highlight: Option<Option<Rgb>>,
     size: Option<f32>,
+    font: Option<String>,
 }
 
 impl RunProps {
@@ -54,7 +55,7 @@ impl RunProps {
         macro_rules! take {
             ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f.clone(); } )* };
         }
-        take!(bold, italic, underline, strike, code, superscript, subscript, color, highlight, size);
+        take!(bold, italic, underline, strike, code, superscript, subscript, color, highlight, size, font);
     }
 
     fn apply(&self, a: &mut TextAttrs) {
@@ -70,6 +71,9 @@ impl RunProps {
         }
         if let Some(s) = self.size {
             a.size = Some(s);
+        }
+        if let Some(f) = &self.font {
+            a.font = Some(f.clone());
         }
     }
 }
@@ -145,9 +149,14 @@ fn parse_rpr(rpr: Option<&Element>) -> RunProps {
                     .filter(|s| (4.0..=400.0).contains(s));
             }
             "w:rFonts" => {
-                if let Some(font) = e.attr("w:ascii").or_else(|| e.attr("w:hAnsi")) {
+                // Theme fonts (w:asciiTheme) are not resolved.
+                if let Some(font) = e.attr("w:ascii").or_else(|| e.attr("w:hAnsi")).or_else(|| e.attr("w:cs")) {
                     let lower = font.to_lowercase();
-                    p.code = Some(MONO_FONTS.iter().any(|m| lower.contains(m)));
+                    let mono = MONO_FONTS.iter().any(|m| lower.contains(m));
+                    p.code = Some(mono);
+                    if !mono {
+                        p.font = sanitize_font(font);
+                    }
                 }
             }
             _ => {}
@@ -599,7 +608,7 @@ impl Importer<'_> {
         let indent = if is_list { 0.0 } else { own.indent.or(style_layout.indent).unwrap_or(0.0) };
         let space_before = own.space_before.or(style_layout.space_before).unwrap_or(0.0);
         if (own.page_break_before || style_para.page_break_before) && !out.is_empty() {
-            out.push(Block::PageBreak);
+            out.push(Block::page_break());
         }
         // Split at page breaks inside the paragraph.
         let mut pieces: Vec<Vec<Run>> = vec![Vec::new()];
@@ -617,7 +626,7 @@ impl Importer<'_> {
         let count = pieces.len();
         // An empty body paragraph holding only a page break is the break.
         if count == 2 && kind == ParaKind::Normal && pieces.iter().all(Vec::is_empty) {
-            out.push(Block::PageBreak);
+            out.push(Block::page_break());
             return Ok(());
         }
         let mut found = Vec::new();
@@ -632,7 +641,7 @@ impl Importer<'_> {
         let pieces = if only_pictures { Vec::new() } else { pieces };
         for (i, piece) in pieces.into_iter().enumerate() {
             if i > 0 {
-                out.push(Block::PageBreak);
+                out.push(Block::page_break());
                 // A break at the very end leaves no text after it.
                 if i == count - 1 && piece.is_empty() {
                     break;
@@ -671,7 +680,7 @@ impl Importer<'_> {
         if let Some(sect) = ppr.and_then(|e| e.child("w:sectPr")) {
             let continuous = sect.child("w:type").and_then(|t| t.attr("w:val")) == Some("continuous");
             if !continuous {
-                out.push(Block::PageBreak);
+                out.push(Block::page_break());
             }
         }
         Ok(())
@@ -791,6 +800,15 @@ impl Importer<'_> {
     }
 }
 
+/// The font Akshara writes as the default when none is chosen.
+const STANDARD_DEFAULT_FONT: &str = "Times New Roman";
+
+/// The document's default font and text colour (`w:docDefaults`).
+fn read_defaults(xml: &Element) -> TextDefaults {
+    let run = parse_rpr(xml.child("w:docDefaults").and_then(|d| d.child("w:rPrDefault")).and_then(|r| r.child("w:rPr")));
+    TextDefaults { font: run.font.filter(|f| f != STANDARD_DEFAULT_FONT), color: run.color.flatten() }
+}
+
 fn read_styles(xml: &Element) -> HashMap<String, Style> {
     let mut out = HashMap::new();
     for s in xml.children_named("w:style") {
@@ -851,9 +869,9 @@ pub fn load_docx(bytes: &[u8], limits: &Limits) -> Result<Document> {
     let body = document.child_mut("w:body").ok_or_else(|| OdfError::invalid("Word document has no body"))?;
     let rels = ooxml::relationships(&package, &main, limits)?;
     let part = |kind: &str| rels.values().find(|r| r.kind.ends_with(kind) && !r.external).map(|r| r.target.clone());
-    let styles = match part("/styles") {
-        Some(p) => package.get_xml(&p, limits)?.map(|x| read_styles(&x)).unwrap_or_default(),
-        None => HashMap::new(),
+    let (styles, defaults) = match part("/styles") {
+        Some(p) => package.get_xml(&p, limits)?.map(|x| (read_styles(&x), read_defaults(&x))).unwrap_or_default(),
+        None => (HashMap::new(), TextDefaults::default()),
     };
     let numbering = match part("/numbering") {
         Some(p) => package.get_xml(&p, limits)?.map(|x| read_numbering(&x)).unwrap_or_default(),
@@ -865,7 +883,7 @@ pub fn load_docx(bytes: &[u8], limits: &Limits) -> Result<Document> {
     let sect = body.child("w:sectPr").cloned();
     importer.body(body, &mut blocks, 0)?;
     // Drop a trailing page break left by the last section.
-    while matches!(blocks.last(), Some(Block::PageBreak)) {
+    while matches!(blocks.last(), Some(Block::PageBreak { .. })) {
         blocks.pop();
     }
 
@@ -905,7 +923,7 @@ pub fn load_docx(bytes: &[u8], limits: &Limits) -> Result<Document> {
         }
     }
 
-    let mut doc = Document::from_blocks(blocks).with_page(page, header, footer);
+    let mut doc = Document::from_blocks(blocks).with_page(page, header, footer).with_styles(defaults, Vec::new(), None);
     if let Some(core) = package.get_xml("docProps/core.xml", limits)? {
         let text = |name: &str| core.child(name).map(Element::text_content).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
         doc.meta = Metadata { title: text("dc:title"), subject: text("dc:subject"), creator: text("dc:creator"), ..Default::default() };
@@ -1024,7 +1042,7 @@ impl Writer {
 
     fn run_props(w: &mut XmlWriter, a: &TextAttrs) {
         let any = a.bold || a.italic || a.underline || a.strike || a.code || a.superscript || a.subscript
-            || a.color.is_some() || a.highlight.is_some() || a.size.is_some() || a.link.is_some();
+            || a.color.is_some() || a.highlight.is_some() || a.size.is_some() || a.link.is_some() || a.font.is_some();
         if !any {
             return;
         }
@@ -1035,6 +1053,8 @@ impl Writer {
         }
         if a.code {
             w.start("w:rFonts").attr("w:ascii", "Courier New").attr("w:hAnsi", "Courier New").attr("w:cs", "Courier New").end();
+        } else if let Some(font) = &a.font {
+            write_fonts(w, font);
         }
         if a.bold {
             w.start("w:b").end();
@@ -1267,12 +1287,35 @@ fn rels_xml(fixed: &[(&str, &str, &str)], links: &[String]) -> String {
     w.finish()
 }
 
-fn styles_xml() -> String {
+/// A font for every script (Latin, East Asian, complex such as Indic).
+fn write_fonts(w: &mut XmlWriter, font: &str) {
+    w.start("w:rFonts").attr("w:ascii", font).attr("w:hAnsi", font).attr("w:eastAsia", font).attr("w:cs", font).end();
+}
+
+/// A paragraph with the font and colour of a page style filled in where
+/// its text sets none (Word has no such page setting).
+fn with_page_style(p: &Paragraph, style: &PageStyle) -> Paragraph {
+    let mut p = p.clone();
+    for r in &mut p.runs {
+        if r.attrs.font.is_none() && !r.attrs.code {
+            r.attrs.font = style.font.clone();
+        }
+        if r.attrs.color.is_none() && r.attrs.link.is_none() {
+            r.attrs.color = style.color;
+        }
+    }
+    p
+}
+
+fn styles_xml(defaults: &TextDefaults) -> String {
     let mut w = XmlWriter::new();
     w.start("w:styles").attr("xmlns:w", W_NS);
     w.start("w:docDefaults");
     w.start("w:rPrDefault").start("w:rPr");
-    w.start("w:rFonts").attr("w:ascii", "Times New Roman").attr("w:hAnsi", "Times New Roman").attr("w:eastAsia", "Times New Roman").attr("w:cs", "Times New Roman").end();
+    write_fonts(&mut w, defaults.font.as_deref().unwrap_or(STANDARD_DEFAULT_FONT));
+    if let Some(c) = defaults.color {
+        w.start("w:color").attr("w:val", &hex(c)).end();
+    }
     w.start("w:sz").attr("w:val", "24").end();
     w.start("w:szCs").attr("w:val", "24").end();
     w.end().end();
@@ -1404,15 +1447,21 @@ pub fn save_docx(doc: &Document) -> Result<Vec<u8>> {
 
     let mut w = XmlWriter::new();
     w.start("w:document").attr("xmlns:w", W_NS).attr("xmlns:r", R_NS);
+    // Word has one page colour for the whole document: the first page's.
+    let page_styles = doc.block_page_styles();
+    let first_style = &doc.page_styles()[doc.page_style_indices()[0]];
+    if let Some(bg) = first_style.background {
+        w.start("w:background").attr("w:color", &hex(bg)).end();
+    }
     w.start("w:body");
     let mut break_next = false;
-    for block in doc.blocks() {
+    for (block, style) in doc.blocks().iter().zip(page_styles) {
         match block {
             Block::Paragraph(p) => {
                 if !matches!(p.kind, ParaKind::Bullet { .. } | ParaKind::Numbered { .. }) {
                     out.current_list = None;
                 }
-                out.paragraph(&mut w, p, break_next);
+                out.paragraph(&mut w, &with_page_style(p, style), break_next);
                 break_next = false;
             }
             Block::Table(t) => {
@@ -1421,10 +1470,14 @@ pub fn save_docx(doc: &Document) -> Result<Vec<u8>> {
                     w.start("w:p").start("w:r").start("w:br").attr("w:type", "page").end().end().end();
                     break_next = false;
                 }
-                out.table(&mut w, t, text_width);
+                let mut t = t.clone();
+                for p in t.rows.iter_mut().flatten().flatten() {
+                    *p = with_page_style(p, style);
+                }
+                out.table(&mut w, &t, text_width);
                 out.current_list = None;
             }
-            Block::PageBreak => {
+            Block::PageBreak { .. } => {
                 out.current_list = None;
                 break_next = true;
             }
@@ -1460,8 +1513,9 @@ pub fn save_docx(doc: &Document) -> Result<Vec<u8>> {
     if break_next {
         w.start("w:p").start("w:r").start("w:br").attr("w:type", "page").end().end().end();
     }
-    let header = (!doc.header().is_empty()).then(|| out.area("w:hdr", doc.header()));
-    let footer = (!doc.footer().is_empty()).then(|| out.area("w:ftr", doc.footer()));
+    let area = |paras: &[Paragraph]| paras.iter().map(|p| with_page_style(p, first_style)).collect::<Vec<_>>();
+    let header = (!doc.header().is_empty()).then(|| out.area("w:hdr", &area(doc.header())));
+    let footer = (!doc.footer().is_empty()).then(|| out.area("w:ftr", &area(doc.footer())));
     w.start("w:sectPr");
     if header.is_some() {
         w.start("w:headerReference").attr("w:type", "default").attr("r:id", "rIdH1").end();
@@ -1548,7 +1602,7 @@ pub fn save_docx(doc: &Document) -> Result<Vec<u8>> {
         package.insert(format!("word/media/{name}"), bytes)?;
     }
     package.insert("word/document.xml", document.into_bytes())?;
-    package.insert("word/styles.xml", styles_xml().into_bytes())?;
+    package.insert("word/styles.xml", styles_xml(doc.defaults()).into_bytes())?;
     package.insert("word/numbering.xml", numbering_xml(out.numbered_lists).into_bytes())?;
     for (name, area) in [("header1.xml", header), ("footer1.xml", footer)] {
         if let Some((xml, links)) = area {

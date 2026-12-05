@@ -33,6 +33,9 @@ pub const NAMESPACES: &[(&str, &str)] = &[
     ("grddl", "http://www.w3.org/2003/g/data-view#"),
     ("loext", "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"),
     ("calcext", "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"),
+    // Akshara's own extensions (the text font and colour of a page style,
+    // which ODF has no attributes for). Other applications ignore them.
+    ("akshara", "urn:akshara:names:office:xmlns:akshara:1.0"),
     // Office Open XML (Word and Excel files, read-only), transitional and
     // strict variants.
     ("w", "http://schemas.openxmlformats.org/wordprocessingml/2006/main"),

@@ -4,6 +4,7 @@ description = "Indic transliteration for Akshara Office, built on teltools: Roma
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]

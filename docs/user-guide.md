@@ -164,6 +164,9 @@ cursor back where it was.
 | Bold / italic / underline | Ctrl+B / Ctrl+I / Ctrl+U, or the toolbar |
 | Superscript / subscript | Ctrl+Shift+P / Ctrl+Shift+B, or the toolbar |
 | Strike-through, monospace, colours, highlight, size, link | toolbar |
+| Font | the font button (**A**): the bundled Noto fonts (serif, sans, mono and every supported Indian script); *Automatic* gives the text back its page's font |
+| Fonts and colours for more than the selection | font button → *Fonts and colours…* (or *Page ▾*): choose the font and text colour for the *selected text*, *whole paragraphs*, *pages with the current page style* or the *whole document*. On a computer, *Other font…* takes the name of any installed font. Text without a font or colour of its own takes its page style's, and the page style the document's |
+| Page styles | *Page ▾* → *Page styles…*: named styles with their own font, text colour and page colour (for a cover page, a chapter opener or a coloured insert). *Use for this page* gives the page with the caret, and the pages after it, the style; *Start a new page with this style* inserts a page break. Saved in `.odt` files; Word files get the fonts and colours on the text, and the first page's colour for the whole document |
 | Paragraph style | the style menu: body text, title, headings 1–6, quotation, preformatted |
 | Lists | bullet / numbered buttons; Tab and Shift+Tab change the level |
 | Indent | the indent buttons move body text in half-inch steps (Tab in body text types a tab) |

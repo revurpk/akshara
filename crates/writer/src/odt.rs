@@ -4,10 +4,13 @@
 //! tables (nested tables are flattened to text; fixed column widths, exact
 //! row heights and borderless cells are kept), page breaks, character
 //! attributes (bold, italic, underline, strike-through, monospace, super- and
-//! subscript, colour, highlight, size), links, alignment, left indent and
+//! subscript, colour, highlight, size, font), links, alignment, left indent and
 //! space above paragraphs, page number and page count fields, metadata, page
-//! size and margin, and the page header and footer of the default master
-//! page. Pictures, Mermaid diagrams (SVG pictures with their source in the
+//! size and margin, the page header and footer of the default master
+//! page, the document's default font and text colour, and page styles
+//! (master pages: their page colour, and the text font and colour Akshara
+//! keeps in attributes of its own namespace) with the page breaks that
+//! switch to them. Pictures, Mermaid diagrams (SVG pictures with their source in the
 //! description) and drawings (embedded OpenDocument Graphics objects, or
 //! shapes anchored in a paragraph) are kept as blocks of their own; text
 //! frames contribute their paragraphs. Other fields, footnotes, comments
@@ -32,6 +35,8 @@ struct StyleInfo {
     align: Option<Align>,
     heading_level: Option<u8>,
     break_before: bool,
+    /// Master page this paragraph starts (`style:master-page-name`).
+    master_page: Option<String>,
     list_style: Option<String>,
     monospace_font: bool,
     indent: Option<f32>,
@@ -59,6 +64,7 @@ struct TextAttrsPatchLite {
     color: Option<Rgb>,
     highlight: Option<Rgb>,
     size: Option<f32>,
+    font: Option<String>,
 }
 
 impl TextAttrsPatchLite {
@@ -93,14 +99,29 @@ impl TextAttrsPatchLite {
         if self.size.is_some() {
             a.size = self.size;
         }
+        if self.font.is_some() {
+            a.font = self.font.clone();
+        }
     }
 }
 
 const MONO_FONTS: &[&str] = &["courier", "mono", "consolas", "menlo", "liberation mono", "dejavu sans mono"];
 
+/// The font family of text properties: `style:font-name` (through the
+/// font face declarations), else the complex-script font, else
+/// `fo:font-family`.
+fn text_font(t: &Element, font_faces: &HashMap<String, String>) -> Option<String> {
+    let face = |attr: &str| t.attr(attr).filter(|n| !n.is_empty()).map(|n| font_faces.get(n).cloned().unwrap_or_else(|| n.to_owned()));
+    face("style:font-name")
+        .or_else(|| face("style:font-name-complex"))
+        .or_else(|| t.attr("fo:font-family").map(|f| f.split(',').next().unwrap_or("").trim().trim_matches(['\'', '"']).to_owned()))
+        .filter(|f| !f.is_empty())
+}
+
 fn parse_style(e: &Element, font_faces: &HashMap<String, String>) -> StyleInfo {
     let mut info = StyleInfo {
         parent: e.attr("style:parent-style-name").map(str::to_owned),
+        master_page: e.attr("style:master-page-name").filter(|m| !m.is_empty()).map(str::to_owned),
         list_style: e.attr("style:list-style-name").map(str::to_owned),
         heading_level: e.attr("style:default-outline-level").and_then(|v| v.parse().ok()),
         ..Default::default()
@@ -135,15 +156,13 @@ fn parse_style(e: &Element, font_faces: &HashMap<String, String>) -> StyleInfo {
             .and_then(parse_length_pt)
             .filter(|s| (4.0..=400.0).contains(s))
             .map(|s| s as f32);
-        let font = t
-            .attr("style:font-name")
-            .and_then(|n| font_faces.get(n).cloned().or_else(|| Some(n.to_owned())))
-            .or_else(|| t.attr("fo:font-family").map(str::to_owned));
-        if let Some(font) = font {
+        if let Some(font) = text_font(t, font_faces) {
             let lower = font.to_lowercase();
             info.monospace_font = MONO_FONTS.iter().any(|m| lower.contains(m));
             if info.monospace_font {
                 a.code = Some(true);
+            } else {
+                a.font = sanitize_font(&font);
             }
         }
     }
@@ -196,6 +215,12 @@ struct Importer<'a> {
     shapes: Option<office_draw::odg::ShapeReader<'a>>,
     /// Width available for pictures without a size.
     text_width: f32,
+    /// Master page name → page style name.
+    masters: HashMap<String, String>,
+    /// Page style of the first page, if the first paragraph names one.
+    first_style: Option<String>,
+    /// Reading a header or footer (whose paragraphs start no pages).
+    in_area: bool,
 }
 
 /// Frames and shapes anchored in a paragraph (inside spans and links too).
@@ -282,10 +307,12 @@ impl Importer<'_> {
             o.color = a.color.or(o.color);
             o.highlight = a.highlight.or(o.highlight);
             o.size = a.size.or(o.size);
+            o.font = a.font.clone().or(o.font.take());
             out.align = style.align.or(out.align);
             out.heading_level = style.heading_level.or(out.heading_level);
             out.list_style = style.list_style.clone().or(out.list_style.take());
-            out.break_before |= style.break_before;
+            out.break_before |= style.break_before || style.master_page.is_some();
+            out.master_page = style.master_page.clone().or(out.master_page.take());
             out.indent = style.indent.or(out.indent);
             out.space_before = style.space_before.or(out.space_before);
         }
@@ -421,8 +448,13 @@ impl Importer<'_> {
             runs,
         };
         p.normalize();
-        if style.break_before && !self.blocks.is_empty() {
-            self.blocks.push(Block::PageBreak);
+        let page_style = style.master_page.as_ref().map(|m| self.masters.get(m).cloned().unwrap_or_else(|| m.clone()));
+        if self.in_area {
+            // Header and footer paragraphs start no pages.
+        } else if style.break_before && !self.blocks.is_empty() {
+            self.blocks.push(Block::PageBreak { style: page_style });
+        } else if self.blocks.is_empty() && page_style.is_some() && self.first_style.is_none() {
+            self.first_style = page_style;
         }
         Ok(p)
     }
@@ -433,10 +465,12 @@ impl Importer<'_> {
         let p = self.paragraph(e, None)?;
         let mut frames = Vec::new();
         anchored(e, &mut frames, 0);
+        let style_name = e.attr("text:style-name");
         let only_break = p.kind == ParaKind::Normal
             && p.text().is_empty()
-            && matches!(self.blocks.last(), Some(Block::PageBreak))
-            && self.resolved(e.attr("text:style-name")).break_before;
+            && ((matches!(self.blocks.last(), Some(Block::PageBreak { .. })) && self.resolved(style_name).break_before)
+                // How Akshara saves the style of the first page.
+                || (self.blocks.is_empty() && style_name.is_some_and(|n| n.starts_with(FIRST_PAGE_STYLE))));
         // A paragraph that only holds pictures becomes just the pictures.
         let only_frames = !frames.is_empty() && p.kind == ParaKind::Normal && p.text().trim().is_empty();
         let align = p.align;
@@ -667,7 +701,9 @@ impl Importer<'_> {
         let Some(e) = e.filter(|e| e.attr("style:display") != Some("false")) else { return Ok(Vec::new()) };
         let saved = std::mem::take(&mut self.blocks);
         let mut out = Vec::new();
+        self.in_area = true;
         let result = self.cell_paragraphs(e, &mut out, 0);
+        self.in_area = false;
         self.blocks = saved;
         result?;
         Ok(out)
@@ -754,6 +790,64 @@ fn push_text(runs: &mut Vec<Run>, text: &str, attrs: &TextAttrs) {
     }
 }
 
+/// The font LibreOffice and Akshara write as the default when none is
+/// chosen; reading it back as "no default font" keeps the application's.
+const STANDARD_DEFAULT_FONT: &str = "Liberation Serif";
+/// Prefix of the empty paragraph style that gives the first page its style.
+const FIRST_PAGE_STYLE: &str = "PageStart";
+
+/// The document's default font and text colour: the default paragraph
+/// style's text properties.
+fn read_defaults(styles_doc: &Element, font_faces: &HashMap<String, String>) -> TextDefaults {
+    let props = styles_doc
+        .child("office:styles")
+        .into_iter()
+        .flat_map(|s| s.children_named("style:default-style"))
+        .find(|d| d.attr("style:family") == Some("paragraph"))
+        .and_then(|d| d.child("style:text-properties"));
+    let Some(t) = props else { return TextDefaults::default() };
+    let font = text_font(t, font_faces).filter(|f| f != STANDARD_DEFAULT_FONT && !MONO_FONTS.iter().any(|m| f.to_lowercase().contains(m)));
+    TextDefaults { font: font.as_deref().and_then(sanitize_font), color: t.attr("fo:color").and_then(Rgb::parse) }
+}
+
+/// The page styles: the default master page first, then the others that
+/// paragraphs switch to (applications declare many they never use), each
+/// with its master page name.
+fn read_page_styles(styles_doc: &Element, importer: &Importer) -> Vec<(String, PageStyle)> {
+    let Some(masters) = styles_doc.child("office:master-styles") else { return Vec::new() };
+    let all: Vec<&Element> = masters.children_named("style:master-page").filter(|m| m.attr("style:name").is_some()).collect();
+    let default = all.iter().position(|m| m.attr("style:name") == Some("Standard")).unwrap_or(0);
+    let used: Vec<&str> = importer.styles.values().filter_map(|s| s.master_page.as_deref()).collect();
+    let layouts: Vec<&Element> = styles_doc.child("office:automatic-styles").into_iter().flat_map(|s| s.children_named("style:page-layout")).collect();
+    let mut out = Vec::new();
+    for (i, m) in all.iter().enumerate() {
+        let name = m.attr("style:name").unwrap_or_default();
+        if i != default && !used.contains(&name) {
+            continue;
+        }
+        let display = m.attr("style:display-name").map(str::to_owned).unwrap_or_else(|| name.replace("_20_", " "));
+        let background = m
+            .attr("style:page-layout-name")
+            .and_then(|l| layouts.iter().find(|e| e.attr("style:name") == Some(l)))
+            .and_then(|l| l.child("style:page-layout-properties"))
+            .and_then(|p| p.attr("fo:background-color"))
+            .and_then(Rgb::parse);
+        let style = PageStyle {
+            name: display,
+            font: m.attr("akshara:font").and_then(sanitize_font),
+            color: m.attr("akshara:color").and_then(Rgb::parse),
+            background,
+        };
+        let entry = (name.to_owned(), style);
+        if i == default {
+            out.insert(0, entry);
+        } else {
+            out.push(entry);
+        }
+    }
+    out
+}
+
 /// Loads a document from the bytes of an `.odt` file.
 pub fn load_odt(bytes: &[u8], limits: &Limits) -> Result<Document> {
     // Everything but previews and editor settings: pictures and embedded
@@ -786,12 +880,18 @@ pub fn load_odt(bytes: &[u8], limits: &Limits) -> Result<Document> {
         package: Some(&package),
         shapes: Some(office_draw::odg::ShapeReader::new(&package, &docs, limits)),
         text_width: 480.0,
+        masters: HashMap::new(),
+        first_style: None,
+        in_area: false,
     };
     let mut page = PageSetup::default();
     let (mut header, mut footer) = (Vec::new(), Vec::new());
+    let mut defaults = TextDefaults::default();
+    let mut page_styles = Vec::new();
     if let Some(styles_doc) = &styles_doc {
         importer.collect_styles(styles_doc.child("office:styles"), &font_faces, false);
         importer.collect_styles(styles_doc.child("office:automatic-styles"), &font_faces, true);
+        defaults = read_defaults(styles_doc, &font_faces);
         // The default master page ("Standard", else the first one) gives the
         // page layout and the header and footer.
         let master = styles_doc.child("office:master-styles").and_then(|m| {
@@ -826,6 +926,12 @@ pub fn load_odt(bytes: &[u8], limits: &Limits) -> Result<Document> {
     }
     importer.collect_styles(content.child("office:automatic-styles"), &font_faces, true);
     importer.text_width = (page.width - 2.0 * page.margin).max(72.0);
+    if let Some(styles_doc) = &styles_doc {
+        page_styles = read_page_styles(styles_doc, &importer);
+        for (master, style) in &page_styles {
+            importer.masters.insert(master.clone(), style.name.clone());
+        }
+    }
 
     let text = content
         .child_mut("office:body")
@@ -833,7 +939,10 @@ pub fn load_odt(bytes: &[u8], limits: &Limits) -> Result<Document> {
         .ok_or_else(|| OdfError::invalid("document has no text body"))?;
     importer.drain_body(text, 0)?;
 
-    let mut doc = Document::from_blocks(importer.blocks).with_page(page, header, footer);
+    let first_style = importer.first_style.take();
+    let mut doc = Document::from_blocks(importer.blocks)
+        .with_page(page, header, footer)
+        .with_styles(defaults, page_styles.into_iter().map(|(_, s)| s).collect(), first_style);
     if let Some(meta) = package.get_xml("meta.xml", limits)? {
         doc.meta = Metadata::from_xml(&meta);
     }
@@ -997,6 +1106,8 @@ fn write_text_props(w: &mut XmlWriter, a: &TextAttrs) {
     }
     if a.code {
         w.attr("style:font-name", "Liberation Mono");
+    } else if let Some(font) = &a.font {
+        write_font_names(w, font);
     }
     if a.superscript {
         w.attr("style:text-position", "super 58%");
@@ -1013,6 +1124,64 @@ fn write_text_props(w: &mut XmlWriter, a: &TextAttrs) {
         w.attr("fo:font-size", &format!("{s}pt"));
     }
     w.end();
+}
+
+/// Names a font for Latin, Asian and complex (Indic) scripts alike, so
+/// LibreOffice uses it for every script.
+fn write_font_names(w: &mut XmlWriter, font: &str) {
+    w.attr("style:font-name", font).attr("style:font-name-asian", font).attr("style:font-name-complex", font);
+}
+
+/// Every font family the document names (runs, defaults, page styles).
+fn document_fonts(doc: &Document) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |f: Option<&String>| {
+        if let Some(f) = f {
+            if !out.contains(f) {
+                out.push(f.clone());
+            }
+        }
+    };
+    add(doc.defaults().font.as_ref());
+    for s in doc.page_styles() {
+        add(s.font.as_ref());
+    }
+    let mut paragraphs: Vec<&Paragraph> = doc.header().iter().chain(doc.footer()).collect();
+    for b in doc.blocks() {
+        match b {
+            Block::Paragraph(p) => paragraphs.push(p),
+            Block::Table(t) => paragraphs.extend(t.rows.iter().flatten().flatten()),
+            _ => {}
+        }
+    }
+    for p in paragraphs {
+        for r in &p.runs {
+            add(r.attrs.font.as_ref());
+        }
+    }
+    out
+}
+
+/// Font face declarations: the standard fonts and the document's own.
+fn write_font_faces(w: &mut XmlWriter, fonts: &[String]) {
+    w.start("office:font-face-decls");
+    for (name, generic, pitch) in [("Liberation Serif", "roman", "variable"), ("Liberation Sans", "swiss", "variable"), ("Liberation Mono", "modern", "fixed")] {
+        w.start("style:font-face")
+            .attr("style:name", name)
+            .attr("svg:font-family", &format!("'{name}'"))
+            .attr("style:font-family-generic", generic)
+            .attr("style:font-pitch", pitch)
+            .end();
+    }
+    for font in fonts.iter().filter(|f| !matches!(f.as_str(), "Liberation Serif" | "Liberation Sans" | "Liberation Mono")) {
+        w.start("style:font-face").attr("style:name", font).attr("svg:font-family", &format!("'{font}'")).end();
+    }
+    w.end();
+}
+
+/// Master page name of page style `i`: the first is the standard one.
+fn master_name(i: usize) -> String {
+    if i == 0 { "Standard".to_owned() } else { format!("Page{}", i + 1) }
 }
 
 fn write_runs(w: &mut XmlWriter, p: &Paragraph, styles: &mut StyleTable) {
@@ -1307,10 +1476,20 @@ fn write_frame_block(w: &mut XmlWriter, block: &Block, media: &mut Media) {
     }
 }
 
+/// Name of the paragraph style of a page break to page style `style`
+/// (`None` = keep the style).
+fn break_style(style: Option<usize>) -> String {
+    style.map_or_else(|| "PageBreak".to_owned(), |i| format!("PageBreak{}", i + 1))
+}
+
 fn body_xml(doc: &Document, styles: &mut StyleTable, media: &mut Media) -> String {
     let mut w = XmlWriter::fragment();
     w.start("office:body").start("office:text");
-    let mut page_break_next = false;
+    let style_index = |name: &Option<String>| name.as_ref().and_then(|n| doc.page_styles().iter().position(|s| &s.name == n));
+    if let Some(first) = style_index(&doc.first_page_style().map(str::to_owned)).filter(|&i| i > 0) {
+        w.start("text:p").attr("text:style-name", &format!("{FIRST_PAGE_STYLE}{}", first + 1)).end();
+    }
+    let mut page_break_next: Option<String> = None;
     let mut pending: Vec<&Paragraph> = Vec::new();
     let mut tables = 0;
     let flush = |w: &mut XmlWriter, pending: &mut Vec<&Paragraph>, styles: &mut StyleTable| {
@@ -1319,40 +1498,37 @@ fn body_xml(doc: &Document, styles: &mut StyleTable, media: &mut Media) -> Strin
     for block in doc.blocks() {
         match block {
             Block::Paragraph(p) => {
-                if page_break_next {
+                if let Some(style) = page_break_next.take() {
                     flush(&mut w, &mut pending, styles);
-                    w.start("text:p").attr("text:style-name", "PageBreak").end();
-                    page_break_next = false;
+                    w.start("text:p").attr("text:style-name", &style).end();
                 }
                 pending.push(p);
             }
             Block::Table(t) => {
                 flush(&mut w, &mut pending, styles);
-                if page_break_next {
+                if let Some(style) = page_break_next.take() {
                     // The break must come before the table, not after it.
-                    w.start("text:p").attr("text:style-name", "PageBreak").end();
-                    page_break_next = false;
+                    w.start("text:p").attr("text:style-name", &style).end();
                 }
                 write_table(&mut w, t, tables, styles);
                 tables += 1;
             }
-            Block::PageBreak => {
+            Block::PageBreak { style } => {
                 flush(&mut w, &mut pending, styles);
-                page_break_next = true;
+                page_break_next = Some(break_style(style_index(style)));
             }
             frame @ (Block::Image(_) | Block::Diagram(_) | Block::Drawing(_)) => {
                 flush(&mut w, &mut pending, styles);
-                if page_break_next {
-                    w.start("text:p").attr("text:style-name", "PageBreak").end();
-                    page_break_next = false;
+                if let Some(style) = page_break_next.take() {
+                    w.start("text:p").attr("text:style-name", &style).end();
                 }
                 write_frame_block(&mut w, frame, media);
             }
         }
     }
     flush(&mut w, &mut pending, styles);
-    if page_break_next {
-        w.start("text:p").attr("text:style-name", "PageBreak").end();
+    if let Some(style) = page_break_next {
+        w.start("text:p").attr("text:style-name", &style).end();
     }
     w.finish()
 }
@@ -1364,19 +1540,24 @@ fn content_xml(doc: &Document, media: &mut Media) -> String {
     w.start("office:document-content")
         .namespaces(&["office", "style", "text", "table", "fo", "xlink", "svg", "draw"])
         .attr("office:version", ns::ODF_VERSION);
-    w.start("office:font-face-decls");
-    w.start("style:font-face")
-        .attr("style:name", "Liberation Mono")
-        .attr("svg:font-family", "'Liberation Mono'")
-        .attr("style:font-family-generic", "modern")
-        .attr("style:font-pitch", "fixed")
-        .end();
-    w.end();
+    write_font_faces(&mut w, &document_fonts(doc));
     w.start("office:automatic-styles");
     styles.write(&mut w);
     w.start("style:style").attr("style:name", "PageBreak").attr("style:family", "paragraph").attr("style:parent-style-name", "Standard");
     w.start("style:paragraph-properties").attr("fo:break-before", "page").end();
     w.end();
+    // Breaks to a page style, and the empty paragraph that gives the first
+    // page its style, name the style's master page.
+    for i in 0..doc.page_styles().len() {
+        for name in [break_style(Some(i)), format!("{FIRST_PAGE_STYLE}{}", i + 1)] {
+            w.start("style:style")
+                .attr("style:name", &name)
+                .attr("style:family", "paragraph")
+                .attr("style:parent-style-name", "Standard")
+                .attr("style:master-page-name", &master_name(i))
+                .end();
+        }
+    }
     for (name, align) in [("FrameL", "start"), ("FrameC", "center"), ("FrameR", "end")] {
         w.start("style:style").attr("style:name", name).attr("style:family", "paragraph").attr("style:parent-style-name", "Standard");
         w.start("style:paragraph-properties").attr("fo:text-align", align).end();
@@ -1467,21 +1648,23 @@ fn styles_xml(doc: &Document) -> String {
     let page = doc.page();
     let mut w = XmlWriter::new();
     w.start("office:document-styles")
-        .namespaces(&["office", "style", "text", "table", "fo", "svg", "xlink"])
+        .namespaces(&["office", "style", "text", "table", "fo", "svg", "xlink", "akshara"])
         .attr("office:version", ns::ODF_VERSION);
-    w.start("office:font-face-decls");
-    for (name, generic, pitch) in [("Liberation Serif", "roman", "variable"), ("Liberation Sans", "swiss", "variable"), ("Liberation Mono", "modern", "fixed")] {
-        w.start("style:font-face")
-            .attr("style:name", name)
-            .attr("svg:font-family", &format!("'{name}'"))
-            .attr("style:font-family-generic", generic)
-            .attr("style:font-pitch", pitch)
-            .end();
-    }
-    w.end();
+    write_font_faces(&mut w, &document_fonts(doc));
     w.start("office:styles");
     w.start("style:default-style").attr("style:family", "paragraph");
-    w.start("style:text-properties").attr("style:font-name", "Liberation Serif").attr("fo:font-size", "12pt").end();
+    w.start("style:text-properties");
+    match &doc.defaults().font {
+        Some(font) => write_font_names(&mut w, font),
+        None => {
+            w.attr("style:font-name", STANDARD_DEFAULT_FONT);
+        }
+    }
+    w.attr("fo:font-size", "12pt");
+    if let Some(c) = doc.defaults().color {
+        w.attr("fo:color", &c.to_hex());
+    }
+    w.end();
     w.end();
     let para = |w: &mut XmlWriter, name: &str, display: &str, parent: Option<&str>, f: &dyn Fn(&mut XmlWriter)| {
         w.start("style:style").attr("style:name", name).attr("style:display-name", display).attr("style:family", "paragraph");
@@ -1519,32 +1702,53 @@ fn styles_xml(doc: &Document) -> String {
     w.end(); // office:styles
     w.start("office:automatic-styles");
     area_styles.write(&mut w);
-    w.start("style:page-layout").attr("style:name", "pm1");
-    w.start("style:page-layout-properties")
-        .attr("fo:page-width", &format_length_in(f64::from(page.width)))
-        .attr("fo:page-height", &format_length_in(f64::from(page.height)))
-        .attr("style:print-orientation", if page.is_landscape() { "landscape" } else { "portrait" });
-    for side in ["top", "bottom", "left", "right"] {
-        w.attr(&format!("fo:margin-{side}"), &format_length_in(f64::from(page.margin)));
+    // One page layout per page style: the same paper, its own colour.
+    for (i, style) in doc.page_styles().iter().enumerate() {
+        w.start("style:page-layout").attr("style:name", &format!("pm{}", i + 1));
+        w.start("style:page-layout-properties")
+            .attr("fo:page-width", &format_length_in(f64::from(page.width)))
+            .attr("fo:page-height", &format_length_in(f64::from(page.height)))
+            .attr("style:print-orientation", if page.is_landscape() { "landscape" } else { "portrait" });
+        for side in ["top", "bottom", "left", "right"] {
+            w.attr(&format!("fo:margin-{side}"), &format_length_in(f64::from(page.margin)));
+        }
+        if let Some(bg) = style.background {
+            w.attr("fo:background-color", &bg.to_hex());
+        }
+        w.end();
+        // Header and footer sit inside the page margins with a small gap to
+        // the text, as in the editor.
+        for (style, props, gap) in [("style:header-style", "style:header-properties", "fo:margin-bottom"), ("style:footer-style", "style:footer-properties", "fo:margin-top")] {
+            w.start(style).start(props).attr("fo:min-height", "0in").attr(gap, "0.1in").end().end();
+        }
+        w.end();
     }
     w.end();
-    // Header and footer sit inside the page margins with a small gap to the
-    // text, as in the editor.
-    for (style, props, gap) in [("style:header-style", "style:header-properties", "fo:margin-bottom"), ("style:footer-style", "style:footer-properties", "fo:margin-top")] {
-        w.start(style).start(props).attr("fo:min-height", "0in").attr(gap, "0.1in").end().end();
-    }
-    w.end().end();
+    // Every master page has the same header and footer, spliced in below.
+    let parts = format!("{}{}", header.unwrap_or_default(), footer.unwrap_or_default());
+    const MARK: &str = "akshara:areas=\"1\"";
     w.start("office:master-styles");
-    w.start("style:master-page").attr("style:name", "Standard").attr("style:page-layout-name", "pm1");
+    for (i, style) in doc.page_styles().iter().enumerate() {
+        w.start("style:master-page")
+            .attr("style:name", &master_name(i))
+            .attr("style:display-name", &style.name)
+            .attr("style:page-layout-name", &format!("pm{}", i + 1));
+        if let Some(font) = &style.font {
+            w.attr("akshara:font", font);
+        }
+        if let Some(c) = style.color {
+            w.attr("akshara:color", &c.to_hex());
+        }
+        if !parts.is_empty() {
+            w.attr("akshara:areas", "1");
+        }
+        w.end();
+    }
     w.end();
     let mut out = w.finish();
-    // Splice the pre-rendered header and footer into the master page.
-    let parts = format!("{}{}", header.unwrap_or_default(), footer.unwrap_or_default());
     if !parts.is_empty() {
-        let empty = "style:page-layout-name=\"pm1\"/>";
-        if let Some(pos) = out.rfind(empty) {
-            out.replace_range(pos..pos + empty.len(), &format!("style:page-layout-name=\"pm1\">{parts}</style:master-page>"));
-        }
+        let empty = format!("{MARK}/>");
+        out = out.replace(&empty, &format!(">{parts}</style:master-page>"));
     }
     out
 }

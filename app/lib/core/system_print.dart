@@ -23,6 +23,8 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'programs.dart';
+
 /// Result of a system print request.
 enum SystemPrintResult { printed, cancelled }
 
@@ -122,10 +124,10 @@ final class _BitmapInfoHeader extends Struct {
 
 class _Win32 {
   _Win32()
-      : _comdlg = DynamicLibrary.open('comdlg32.dll'),
-        _gdi = DynamicLibrary.open('gdi32.dll'),
-        _kernel = DynamicLibrary.open('kernel32.dll'),
-        _user = DynamicLibrary.open('user32.dll');
+      : _comdlg = DynamicLibrary.open(windowsSystemLibrary('comdlg32.dll')),
+        _gdi = DynamicLibrary.open(windowsSystemLibrary('gdi32.dll')),
+        _kernel = DynamicLibrary.open(windowsSystemLibrary('kernel32.dll')),
+        _user = DynamicLibrary.open(windowsSystemLibrary('user32.dll'));
 
   final DynamicLibrary _comdlg, _gdi, _kernel, _user;
 

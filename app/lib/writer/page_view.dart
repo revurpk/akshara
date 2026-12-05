@@ -4,7 +4,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../core/fonts.dart';
+import 'page_look.dart';
 import 'para_field.dart';
 
 /// Colours used by the read-only renderer.
@@ -59,6 +59,7 @@ class StaticPara extends StatelessWidget {
     this.label,
     this.page,
     this.pages,
+    this.look = PageLook.plain,
   });
 
   final Map<String, dynamic> para;
@@ -68,16 +69,14 @@ class StaticPara extends StatelessWidget {
   final int? page;
   final int? pages;
 
+  /// Font and colours of the page.
+  final PageLook look;
+
   @override
   Widget build(BuildContext context) {
     final kind = para['kind'] as String? ?? 'normal';
     final level = (para['level'] as int?) ?? 0;
-    final base = paraTextStyle(kind, level, scale);
-    final style = base.copyWith(
-      color: ink.text,
-      fontFamily: base.fontFamily ?? docFont,
-      fontFamilyFallback: docFallback,
-    );
+    final style = look.apply(paraTextStyle(kind, level, scale), ink.text);
     final runs = (para['runs'] as List<dynamic>).cast<Map<String, dynamic>>();
     Widget text = Text.rich(
       TextSpan(style: style, children: runSpans(runs, style, ink.link, page: page, pages: pages)),
@@ -136,11 +135,12 @@ List<Widget> staticParagraphs(
   PageInk ink, {
   int? page,
   int? pages,
+  PageLook look = PageLook.plain,
 }) {
   final labels = listLabels(paras);
   return [
     for (var i = 0; i < paras.length; i++)
-      StaticPara(para: paras[i], scale: scale, ink: ink, label: labels[i], page: page, pages: pages),
+      StaticPara(para: paras[i], scale: scale, ink: ink, label: labels[i], page: page, pages: pages, look: look),
   ];
 }
 
@@ -219,6 +219,7 @@ Widget staticTable(
   bool drawTopBorder = true,
   int? page,
   int? pages,
+  PageLook look = PageLook.plain,
 }) {
   final allRows = table['rows'] as List<dynamic>;
   return tableLayout(
@@ -236,6 +237,7 @@ Widget staticTable(
         ink,
         page: page,
         pages: pages,
+        look: look,
       ),
     ),
   );

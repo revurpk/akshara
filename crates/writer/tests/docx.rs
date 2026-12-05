@@ -143,7 +143,7 @@ fn word_documents_are_imported() {
 
     // The page break splits the paragraph.
     let before = doc.blocks().iter().position(|b| matches!(b, Block::Paragraph(p) if p.text() == "before")).expect("before");
-    assert!(matches!(doc.blocks()[before + 1], Block::PageBreak));
+    assert!(matches!(doc.blocks()[before + 1], Block::PageBreak { .. }));
     assert!(matches!(&doc.blocks()[before + 2], Block::Paragraph(p) if p.text() == "after"));
 
     let table = doc.blocks().iter().find_map(|b| match b {

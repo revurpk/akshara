@@ -32,7 +32,7 @@ pub fn plain_text_blocks(text: &str, limits: &Limits) -> Result<Vec<Block>> {
             return Err(OdfError::limit("text file has too many lines"));
         }
         if line == "\u{c}" {
-            blocks.push(Block::PageBreak);
+            blocks.push(Block::page_break());
         } else {
             let clean: String = line.chars().filter(|c| !c.is_control() || *c == '\t').collect();
             blocks.push(Block::Paragraph(Paragraph::plain(clean)));
@@ -105,6 +105,9 @@ fn html_runs(p: &Paragraph) -> String {
         if let Some(s) = a.size {
             css.push(format!("font-size:{s}pt"));
         }
+        if let (Some(f), false) = (&a.font, a.code) {
+            css.push(font_css(f));
+        }
         if let Some(link) = a.link.as_deref().and_then(sanitize_link) {
             out.push_str(&format!("<a href=\"{}\" rel=\"noopener noreferrer\">", escape(&link)));
         }
@@ -124,6 +127,28 @@ fn html_runs(p: &Paragraph) -> String {
         }
     }
     out
+}
+
+/// A CSS font family declaration (the name holds no quotes; see
+/// [`sanitize_font`]).
+fn font_css(font: &str) -> String {
+    format!("font-family:'{}',serif", escape(font))
+}
+
+/// Inline CSS for a page of the given style: its font, text and paper
+/// colour.
+fn page_css(style: &PageStyle) -> String {
+    let mut css = Vec::new();
+    if let Some(f) = &style.font {
+        css.push(font_css(f));
+    }
+    if let Some(c) = style.color {
+        css.push(format!("color:{}", c.to_hex()));
+    }
+    if let Some(b) = style.background {
+        css.push(format!("background-color:{};padding:1em", b.to_hex()));
+    }
+    css.join(";")
 }
 
 fn html_paragraph(p: &Paragraph) -> String {
@@ -204,11 +229,17 @@ pub fn to_html(doc: &Document) -> String {
     let mut out = format!(
         "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\">\n\
-         <title>{}</title>\n<style>body{{font-family:serif;max-width:48em;margin:2em auto;line-height:1.4}}\
+         <title>{}</title>\n<style>body{{font-family:serif;max-width:48em;margin:2em auto;line-height:1.4{}}}\
          table{{border-collapse:collapse}}td{{border:1px solid #999;padding:4px 8px;vertical-align:top}}\
          .title{{text-align:center}}table.plain td{{border:none}}\
          header,footer{{color:#555;font-size:90%}}footer{{margin-top:2em}}</style>\n</head>\n<body>\n",
-        escape(&title)
+        escape(&title),
+        {
+            let d = doc.defaults();
+            let font = d.font.as_deref().map(|f| format!(";{}", font_css(f))).unwrap_or_default();
+            let color = d.color.map(|c| format!(";color:{}", c.to_hex())).unwrap_or_default();
+            format!("{font}{color}")
+        }
     );
     if !doc.header().is_empty() {
         out.push_str("<header>\n");
@@ -216,7 +247,23 @@ pub fn to_html(doc: &Document) -> String {
         out.push_str("</header>\n");
     }
     let mut pending: Vec<Paragraph> = Vec::new();
-    for block in doc.blocks() {
+    // Pages whose style sets a font or colour are wrapped in a <div>.
+    let page_styles = doc.block_page_styles();
+    let mut open_div = false;
+    let mut start_page = |out: &mut String, style: &PageStyle| {
+        if std::mem::take(&mut open_div) {
+            out.push_str("</div>\n");
+        }
+        let css = page_css(style);
+        if !css.is_empty() {
+            out.push_str(&format!("<div style=\"{css}\">\n"));
+            open_div = true;
+        }
+    };
+    if let Some(first) = page_styles.first() {
+        start_page(&mut out, first);
+    }
+    for (block, style) in doc.blocks().iter().zip(&page_styles) {
         match block {
             Block::Paragraph(p) => pending.push(p.clone()),
             other => {
@@ -263,12 +310,18 @@ pub fn to_html(doc: &Document) -> String {
                         out.push_str(&canvas_figure(c).to_svg(None));
                         out.push_str("</figure>\n");
                     }
-                    _ => out.push_str("<hr style=\"page-break-after:always\">\n"),
+                    _ => {
+                        out.push_str("<hr style=\"page-break-after:always\">\n");
+                        start_page(&mut out, style);
+                    }
                 }
             }
         }
     }
     html_paragraphs(&pending, &mut out);
+    if open_div {
+        out.push_str("</div>\n");
+    }
     if !doc.footer().is_empty() {
         out.push_str("<footer>\n");
         html_paragraphs(doc.footer(), &mut out);
@@ -389,7 +442,7 @@ fn markdown(doc: &Document, pictures: bool) -> String {
                 }
                 out.push('\n');
             }
-            Block::PageBreak => out.push_str("\n---\n\n"),
+            Block::PageBreak { .. } => out.push_str("\n---\n\n"),
             Block::Image(p) => {
                 let alt = p.description.replace(['[', ']', '\n'], " ");
                 if pictures {
@@ -424,7 +477,7 @@ mod tests {
     fn plain_text_import() {
         let doc = from_plain_text(b"line one\r\nline two\n\x0c\nend\n", &Limits::default()).expect("load");
         assert_eq!(doc.blocks().len(), 4);
-        assert!(matches!(doc.blocks()[2], Block::PageBreak));
+        assert!(matches!(doc.blocks()[2], Block::PageBreak { .. }));
         assert_eq!(doc.plain_text(), "line one\nline two\n\u{c}\nend");
         let doc = from_plain_text(b"caf\xe9", &Limits::default()).expect("latin1");
         assert_eq!(doc.plain_text(), "café");

@@ -50,6 +50,9 @@ pub struct TextAttrs {
     /// Font size in points (`None` = paragraph default).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<f32>,
+    /// Font family name (`None` = the page style's or document's font).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
     /// Hyperlink target. Only `http`, `https` and `mailto` links are kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
@@ -92,6 +95,8 @@ pub struct AttrPatch {
     pub highlight: Option<Option<Rgb>>,
     /// New size (`Some(None)` resets).
     pub size: Option<Option<f32>>,
+    /// New font family (`Some(None)` resets).
+    pub font: Option<Option<String>>,
     /// New link (`Some(None)` removes).
     pub link: Option<Option<String>>,
 }
@@ -106,6 +111,21 @@ pub fn sanitize_link(link: &str) -> Option<String> {
     let lower = link.to_ascii_lowercase();
     let allowed = ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p));
     (allowed && link.len() <= 2048 && !link.chars().any(char::is_control)).then(|| link.to_owned())
+}
+
+/// Longest font family name kept, in characters.
+pub const MAX_FONT_NAME: usize = 100;
+
+/// A font family name as it is stored: trimmed, at most
+/// [`MAX_FONT_NAME`] characters, without quotes, separators, backslashes or
+/// control characters (they would break the style attributes of saved files
+/// and the CSS of exported pages, where a backslash escapes the closing
+/// quote). `None` if nothing is left.
+pub fn sanitize_font(name: &str) -> Option<String> {
+    let clean: String =
+        name.chars().filter(|c| !c.is_control() && !matches!(c, '\'' | '"' | ';' | ',' | '\\' | '<' | '>' | '{' | '}')).take(MAX_FONT_NAME).collect();
+    let clean = clean.trim();
+    (!clean.is_empty()).then(|| clean.to_owned())
 }
 
 impl AttrPatch {
@@ -147,6 +167,9 @@ impl AttrPatch {
         }
         if let Some(v) = self.size {
             out.size = v.filter(|s| s.is_finite()).map(|s| s.clamp(4.0, 400.0));
+        }
+        if let Some(v) = &self.font {
+            out.font = v.as_deref().and_then(sanitize_font);
         }
         if let Some(v) = &self.link {
             out.link = v.as_deref().and_then(sanitize_link);
@@ -521,14 +544,98 @@ pub enum Block {
     Paragraph(Paragraph),
     /// A table.
     Table(Table),
-    /// A forced page break.
-    PageBreak,
+    /// A forced page break. The new page takes the named page style, or
+    /// keeps the style of the page before when there is none.
+    PageBreak {
+        /// Name of the page style of the pages that follow.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        style: Option<String>,
+    },
     /// A picture.
     Image(Picture),
     /// A Mermaid diagram.
     Diagram(Diagram),
     /// A drawing canvas.
     Drawing(Canvas),
+}
+
+impl Block {
+    /// A page break that keeps the current page style.
+    pub const fn page_break() -> Block {
+        Block::PageBreak { style: None }
+    }
+}
+
+/// The font and colour of text that does not set its own: the whole
+/// document's defaults, which page styles can override.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct TextDefaults {
+    /// Font family (`None` = the application's document font).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    /// Text colour (`None` = automatic, black on paper).
+    #[serde(serialize_with = "ser_rgb", skip_serializing_if = "Option::is_none")]
+    pub color: Option<Rgb>,
+}
+
+impl TextDefaults {
+    /// Cleans the font name.
+    pub fn normalize(&mut self) {
+        self.font = self.font.as_deref().and_then(sanitize_font);
+    }
+}
+
+/// Most page styles a document may have.
+pub const MAX_PAGE_STYLES: usize = 100;
+/// Longest page style name, in characters.
+pub const MAX_STYLE_NAME: usize = 60;
+/// Name of the page style every document starts with.
+pub const DEFAULT_PAGE_STYLE: &str = "Default";
+
+/// A named page style: the paper colour of its pages and the font and
+/// colour of their text (header and footer included) where the text does
+/// not set its own. Unset values come from the document's
+/// [`TextDefaults`].
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct PageStyle {
+    /// Unique name.
+    pub name: String,
+    /// Font family.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    /// Text colour.
+    #[serde(serialize_with = "ser_rgb", skip_serializing_if = "Option::is_none")]
+    pub color: Option<Rgb>,
+    /// Page (paper) colour; `None` = white.
+    #[serde(serialize_with = "ser_rgb", skip_serializing_if = "Option::is_none")]
+    pub background: Option<Rgb>,
+}
+
+/// A page style name as it is stored, or `None` if it is unusable.
+pub fn sanitize_style_name(name: &str) -> Option<String> {
+    let clean: String = name.chars().filter(|c| !c.is_control()).take(MAX_STYLE_NAME).collect();
+    let clean = clean.trim();
+    (!clean.is_empty()).then(|| clean.to_owned())
+}
+
+impl PageStyle {
+    /// A style without settings of its own.
+    pub fn named(name: impl Into<String>) -> PageStyle {
+        PageStyle { name: name.into(), ..Default::default() }
+    }
+
+    /// The text attributes `a` takes on a page of this style: its font and
+    /// colour fill in what the text leaves unset, then the document's.
+    pub fn resolve(&self, defaults: &TextDefaults, a: &TextAttrs) -> TextAttrs {
+        let mut out = a.clone();
+        if out.font.is_none() && !out.code {
+            out.font = self.font.clone().or_else(|| defaults.font.clone());
+        }
+        if out.color.is_none() && out.link.is_none() {
+            out.color = self.color.or(defaults.color);
+        }
+        out
+    }
 }
 
 /// Page setup.

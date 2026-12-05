@@ -4,6 +4,7 @@ description = "Presentation and drawing core: shapes, pages, images, Mermaid dia
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]

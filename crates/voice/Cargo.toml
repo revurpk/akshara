@@ -4,6 +4,7 @@ description = "Offline speech-to-text for Akshara: a Whisper engine that reads w
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 [features]

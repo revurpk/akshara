@@ -248,6 +248,37 @@ fn writer_page_setup_header_footer_and_templates() {
 }
 
 #[test]
+fn writer_fonts_and_page_styles() {
+    let doc = ok(json!({"op": "new", "kind": "writer"}))["doc"].clone();
+    let p0 = json!({"block": 0});
+    ok(json!({"op": "writer.set_text", "doc": doc, "para": p0, "text": "Hello"}));
+    let (from, to) = (json!({"para": p0, "at": 0}), json!({"para": p0, "at": 5}));
+    ok(json!({"op": "writer.format_range", "doc": doc, "from": from, "to": to, "patch": {"font": "Noto Sans"}}));
+    assert_eq!(err_kind(json!({"op": "writer.format_range", "doc": doc, "from": from, "to": to, "patch": {"font": 3}})), "invalid");
+    ok(json!({"op": "writer.defaults", "doc": doc, "font": "Noto Serif", "color": "#333333"}));
+    ok(json!({"op": "writer.page_style", "doc": doc, "name": "Cover", "font": "Noto Sans Tamil", "color": null, "background": "#fff4d6"}));
+    assert_eq!(err_kind(json!({"op": "writer.page_style", "doc": doc, "name": "Cover"})), "invalid");
+    ok(json!({"op": "writer.insert_page_break", "doc": doc, "at": 1, "style": "Cover"}));
+    assert_eq!(err_kind(json!({"op": "writer.insert_page_break", "doc": doc, "at": 1, "style": "Nope"})), "invalid");
+    let got = ok(json!({"op": "writer.get", "doc": doc}));
+    assert_eq!(got["blocks"][0]["runs"][0]["font"], json!("Noto Sans"));
+    assert_eq!(got["blocks"][1], json!({"type": "page_break", "style": "Cover"}));
+    assert_eq!(got["defaults"], json!({"font": "Noto Serif", "color": "#333333"}));
+    assert_eq!(got["page_styles"][1], json!({"name": "Cover", "font": "Noto Sans Tamil", "background": "#fff4d6"}));
+    assert_eq!(got["page_style_of"], json!([0, 1]));
+    ok(json!({"op": "writer.page_style", "doc": doc, "old": "Cover", "name": "Title"}));
+    ok(json!({"op": "writer.set_page_style", "doc": doc, "page": 0, "name": "Title"}));
+    let got = ok(json!({"op": "writer.get", "doc": doc}));
+    assert_eq!(got["first_style"], json!("Title"));
+    assert_eq!(got["blocks"][1]["style"], json!("Title"));
+    ok(json!({"op": "writer.remove_page_style", "doc": doc, "name": "Title"}));
+    assert_eq!(err_kind(json!({"op": "writer.remove_page_style", "doc": doc, "name": "Default"})), "invalid");
+    let styles = ok(json!({"op": "writer.page_styles", "doc": doc}));
+    assert_eq!(styles["page_style_of"], json!([0, 0]));
+    assert_eq!(styles["page_styles"], json!([{"name": "Default"}]));
+}
+
+#[test]
 fn pdf_is_built_from_page_images() {
     // A 1×1 white PNG, written by hand: signature, IHDR, IDAT, IEND.
     let png: &[u8] = &[

@@ -4,6 +4,7 @@ description = "Formula editor core: StarMath parser, MathML conversion and ODF f
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]

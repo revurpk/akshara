@@ -27,6 +27,17 @@ void main() {
     expect(openerOn('android', {}), isNull);
   });
 
+  test('Windows system libraries are loaded from System32 by full path', () {
+    expect(windowsSystemLibrary('comdlg32.dll', {'SystemRoot': r'D:\WINNT'}), r'D:\WINNT\System32\comdlg32.dll');
+    for (final bad in [null, '', 'Windows', r'\\server\share', '.']) {
+      expect(windowsSystemLibrary('gdi32.dll', {'SystemRoot': ?bad}), r'C:\Windows\System32\gdi32.dll', reason: '$bad');
+    }
+    // No library is opened by a bare .dll name anywhere.
+    for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+      expect(f.readAsStringSync(), isNot(contains(RegExp(r"DynamicLibrary\.open\('[^'/\\]*\.dll'\)"))), reason: f.path);
+    }
+  });
+
   test('programs are not looked for in relative folders', () {
     addTearDown(() => programDirectoryOverride = null);
     final dir = Directory.systemTemp.createTempSync('akshara-programs-');

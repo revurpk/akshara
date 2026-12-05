@@ -4,6 +4,7 @@ description = "Word processor core: rich text document model, editing with undo,
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]

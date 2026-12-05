@@ -36,9 +36,13 @@
 - SVG must only reach usvg/resvg through crates/draw/src/svg.rs, which
   bounds depth and size first: a stack overflow or running out of memory
   cannot be caught. Never hold the document registry lock (crates/ffi)
-  while waiting for files or the network.
+  while waiting for files or the network: read files before `registry()`
+  and write them after the guard is dropped. Debug builds check this at
+  every file access in crates/ffi/src/api.rs (`assert_unlocked`); use
+  its `read_file_limited` / `write_*` wrappers, not office_odf's.
 - Start programs only through app/lib/core/programs.dart, by full path, and
-  load libraries only by full path (system libraries excepted): a name alone
+  load libraries only by full path (Windows system DLLs through
+  `windowsSystemLibrary`; other system libraries excepted): a name alone
   can be a file in the current folder, next to a downloaded document.
 - PDF files are only read by the program akshara-pdf (crates/pdf), which has
   a memory limit, for the same reason; never link office-pdf into the app.

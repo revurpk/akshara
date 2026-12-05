@@ -141,11 +141,11 @@ fn tables_and_blocks() {
     doc.resize_table(0, false, 0, -2).expect("delete all columns");
     assert!(matches!(doc.blocks()[0], Block::Paragraph(_)), "empty table disappears");
 
-    doc.insert_block(1, Block::PageBreak).expect("page break");
+    doc.insert_block(1, Block::page_break()).expect("page break");
     assert!(matches!(doc.blocks().last(), Some(Block::Paragraph(_))), "always ends with a paragraph");
     let (_, at) = doc.merge_with_previous(ParaRef::top(2)).expect("merge").expect("removed break");
     assert_eq!(at, 0);
-    assert!(!doc.blocks().iter().any(|b| matches!(b, Block::PageBreak)));
+    assert!(!doc.blocks().iter().any(|b| matches!(b, Block::PageBreak { .. })));
     doc.remove_block(0).expect("remove");
     assert!(doc.remove_block(5).is_err());
     assert_eq!(doc.blocks().len(), 1);
@@ -244,7 +244,7 @@ fn rich_document() -> Document {
         Block::Paragraph(Paragraph::with_kind(ParaKind::Quote, "A quotation")),
         Block::Paragraph(Paragraph::with_kind(ParaKind::Code, "fn main() {    }")),
         Block::Paragraph(Paragraph { indent: 72.0, space_before: 18.0, ..Paragraph::plain("indented") }),
-        Block::PageBreak,
+        Block::page_break(),
         Block::Paragraph(Paragraph::with_kind(ParaKind::Heading { level: 3 }, "After the break")),
     ];
     let mut table = Table::new(2, 2);
@@ -358,7 +358,7 @@ fn reads_foreign_odt_constructs() {
     assert_eq!(para(4).kind, ParaKind::Normal, "list header is not an item");
     assert_eq!(para(5).kind, ParaKind::Numbered { level: 0 });
     assert_eq!(para(6).kind, ParaKind::Bullet { level: 1 });
-    assert!(matches!(b[7], Block::PageBreak));
+    assert!(matches!(b[7], Block::PageBreak { .. }));
     assert_eq!(para(8).text(), "new page");
     assert_eq!(para(9).text(), "in frame", "text frames follow their paragraph");
     match &b[10] {
@@ -542,7 +542,7 @@ fn fields_are_single_runs_and_typing_next_to_them_is_plain() {
     doc.set_text(P0, "Page 11 x").expect("type after");
     let p = doc.paragraph(P0).expect("p");
     assert_eq!(p.runs.last().map(|r| (r.text.as_str(), r.attrs.field)), Some((" x", None)));
-    doc.insert_block(1, Block::PageBreak).expect("break");
+    doc.insert_block(1, Block::page_break()).expect("break");
     doc.insert_field(P0, 0, Field::PageCount).expect("count");
     assert_eq!(doc.paragraph(P0).expect("p").runs[0].text, "2");
     assert!(doc.insert_field(P0, 99, Field::PageCount).is_err());
@@ -773,7 +773,7 @@ fn with_table() -> Document {
 #[test]
 fn replacing_a_range_joins_paragraphs_in_one_undo_step() {
     let mut doc = lines(&["first", "second", "third"]);
-    doc.insert_block(1, Block::PageBreak).expect("break");
+    doc.insert_block(1, Block::page_break()).expect("break");
     let before = doc.blocks().to_vec();
     assert_eq!(doc.replace_range(top(0, 2), top(3, 3), "").expect("delete"), top(0, 2));
     assert_eq!(doc.plain_text(), "fird");
@@ -827,7 +827,7 @@ fn deleting_around_tables() {
 fn replacing_the_body_keeps_the_header() {
     let mut doc = with_table();
     doc.set_header(true).expect("header");
-    doc.insert_block(0, Block::PageBreak).expect("break");
+    doc.insert_block(0, Block::page_break()).expect("break");
     assert_eq!(doc.replace_body("").expect("clear"), top(0, 0));
     assert_eq!(doc.blocks(), [Block::Paragraph(Paragraph::plain(""))]);
     assert_eq!(doc.header().len(), 1);
@@ -923,7 +923,7 @@ fn styled() -> Document {
         p(ParaKind::Heading { level: 1 }, "Heading"),
         p(ParaKind::Bullet { level: 1 }, "some bold text"),
         Block::Table(table),
-        Block::PageBreak,
+        Block::page_break(),
         p(ParaKind::Quote, "quotation"),
         p(ParaKind::Normal, "end"),
     ]);

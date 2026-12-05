@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "akshara-ffi"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "office-ai",
  "office-calc",
@@ -702,7 +702,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fatlib"
-version = "0.3.11"
+version = "0.3.12"
 
 [[package]]
 name = "fdeflate"
@@ -1225,7 +1225,7 @@ dependencies = [
 
 [[package]]
 name = "icongen"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "resvg",
 ]
@@ -1720,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "office-ai"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -1728,7 +1728,7 @@ dependencies = [
 
 [[package]]
 name = "office-calc"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "office-odf",
  "proptest",
@@ -1736,7 +1736,7 @@ dependencies = [
 
 [[package]]
 name = "office-draw"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "fontdb",
  "imagesize",
@@ -1751,7 +1751,7 @@ dependencies = [
 
 [[package]]
 name = "office-indic"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "proptest",
  "teltools",
@@ -1759,7 +1759,7 @@ dependencies = [
 
 [[package]]
 name = "office-math"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "office-odf",
  "proptest",
@@ -1769,7 +1769,7 @@ dependencies = [
 
 [[package]]
 name = "office-odf"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "proptest",
  "zip",
@@ -1777,7 +1777,7 @@ dependencies = [
 
 [[package]]
 name = "office-pdf"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "cap",
  "hayro",
@@ -1786,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "office-release"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "minisign-verify",
  "sha2",
@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "office-voice"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "candle-core",
  "cpal",
@@ -1804,7 +1804,7 @@ dependencies = [
 
 [[package]]
 name = "office-writer"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "flate2",
  "office-draw",
@@ -1930,9 +1930,9 @@ checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
