@@ -182,12 +182,20 @@ fn sends_parameters_and_reports_thinking_and_tokens() {
         let v: serde_json::Value = serde_json::from_str(body).expect("json");
         assert_eq!(v["think"], "low");
         assert_eq!(v["options"], serde_json::json!({ "temperature": 0.5, "num_ctx": 8192, "seed": 7 }));
+        assert_eq!(v["format"], serde_json::json!({ "type": "object" }), "the schema is not an option");
         chunked(&[
             "{\"message\":{\"content\":\"\",\"thinking\":\"Hmm\"}}\n{\"message\":{\"content\":\"Yes\"}}\n",
             "{\"message\":{\"content\":\"\"},\"done\":true,\"done_reason\":\"length\",\"prompt_eval_count\":100,\"eval_count\":20}\n",
         ])
     });
-    let params = Params { think: Think::parse("low"), temperature: Some(0.5), num_ctx: Some(8192), seed: Some(7), ..Default::default() };
+    let params = Params {
+        think: Think::parse("low"),
+        format: Some(serde_json::json!({ "type": "object" })),
+        temperature: Some(0.5),
+        num_ctx: Some(8192),
+        seed: Some(7),
+        ..Default::default()
+    };
     let mut thought = String::new();
     let reply = chat(&ep, "m", &[Message::user("x")], &params, |p| {
         if let Piece::Thinking(t) = p {

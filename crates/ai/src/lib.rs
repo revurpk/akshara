@@ -33,6 +33,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub mod memory;
+
 /// The address Ollama listens on by default.
 pub const DEFAULT_URL: &str = "http://127.0.0.1:11434";
 
@@ -280,6 +282,9 @@ pub struct Params {
     /// What may happen if the context is full; not an option either.
     #[serde(skip)]
     pub whole: Whole,
+    /// A JSON schema the answer must follow (Ollama's `format`); not an option.
+    #[serde(skip)]
+    pub format: Option<Value>,
     /// Randomness, 0 to 2.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f64>,
@@ -599,6 +604,9 @@ pub fn chat(ep: &Endpoint, model: &str, messages: &[Message], params: &Params, m
     }
     if params.whole == Whole::MessagesAndAnswer {
         body["shift"] = json!(false);
+    }
+    if let Some(format) = &params.format {
+        body["format"] = format.clone();
     }
     if let Some(think) = params.think {
         // If it is not known whether the model can think, Ollama decides.

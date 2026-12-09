@@ -16,6 +16,8 @@ import '../core/paths.dart';
 import '../l10n/l10n.dart';
 import 'assist_settings.dart';
 import 'chat_store.dart';
+import 'memory.dart';
+import 'memory_dialog.dart';
 import 'model_parameters.dart';
 import 'system_speech.dart';
 
@@ -678,6 +680,26 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
                     onPressed: () => showModelParameters(context),
                   ),
                 ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(t('Remember things about me')),
+                  subtitle: Text(
+                    s.aiModelIsCloud
+                        ? t('Not used with cloud models: the notes stay on this computer.')
+                        : t('Learns short notes from the messages you write from now on and uses them in later chats. The notes are saved on this computer and are not encrypted.'),
+                  ),
+                  value: s.aiMemory,
+                  onChanged: MemoryStore.instance.setEnabled,
+                ),
+                if (s.aiMemory)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.bookmarks_outlined, size: 18),
+                      label: Text(t('What the AI remembers…')),
+                      onPressed: () => showMemoryDialog(context),
+                    ),
+                  ),
                 if (_status != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_status!, style: theme.textTheme.bodySmall)),
               ],
               // Not only while the chat is on, so saved chats can always be

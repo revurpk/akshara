@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use office_ai::{Attachment, Endpoint, Message, Params, Piece, SummaryOf, Think, Whole};
+use office_ai::{memory, Attachment, Endpoint, Message, Params, Piece, SummaryOf, Think, Whole};
 use office_odf::OdfError;
 use office_voice::{Options, Recorder, Whisper};
 use serde_json::{json, Map, Value};
@@ -76,6 +76,8 @@ pub fn dispatch(op: &str, a: &Map<String, Value>) -> Option<R<Value>> {
         "ai.chat" => ai_chat(a),
         "ai.ocr" => ai_ocr(a),
         "ai.summary" => ai_summary(a),
+        "ai.memory" => ai_memory(a),
+        "ai.memory_apply" => memory_apply(a),
         "ai.poll" => ai_poll(a),
         "ai.cancel" => ai_cancel(a),
         _ => return None,
@@ -305,6 +307,7 @@ fn chat_params(a: &Map<String, Value>) -> R<Params> {
     let params = Params {
         think,
         whole: if a.get("whole").and_then(Value::as_bool).unwrap_or(false) { Whole::Messages } else { Whole::Nothing },
+        format: None,
         temperature: number("temperature")?,
         num_ctx: integer("num_ctx")?,
         num_predict: integer("num_predict")?,
@@ -339,6 +342,14 @@ fn ai_chat(a: &Map<String, Value>) -> R<Value> {
     let mut messages = Vec::with_capacity(list.len() + 1);
     if a.get("document").and_then(Value::as_bool).unwrap_or(true) {
         messages.push(Message::system(office_ai::DOCUMENT_PROMPT));
+    }
+    // The memory never leaves the computer: without "allow_cloud", the job
+    // checks that the model is local before anything is sent.
+    let cloud = a.get("allow_cloud").and_then(Value::as_bool).unwrap_or(false);
+    match memory::chat_prompt(&strings(a, "memory", memory::MAX_NOTES)?) {
+        Some(_) if cloud => return Err(bad("the memory is not sent to cloud models")),
+        Some(prompt) => messages.push(Message::system(prompt)),
+        None => {}
     }
     let (mut chars, mut media) = (0, 0);
     for m in list {
@@ -390,6 +401,51 @@ fn ai_summary(a: &Map<String, Value>) -> R<Value> {
     let params = Params { whole: Whole::MessagesAndAnswer, ..chat_params(a)? };
     let messages = office_ai::summary_messages(of, text, words, request);
     Ok(start_job(a, ep, model, messages, |ep, _| office_ai::check_whole(ep).map(|()| params)))
+}
+
+/// A list of at most `most` strings; empty if it is missing.
+fn strings(a: &Map<String, Value>, key: &str, most: usize) -> R<Vec<String>> {
+    let Some(list) = a.get(key).filter(|v| !v.is_null()) else { return Ok(Vec::new()) };
+    let list = list.as_array().ok_or_else(|| bad(format!("'{key}' must be a list")))?;
+    if list.len() > most {
+        return Err(OdfError::limit(format!("'{key}' has too many entries")));
+    }
+    list.iter().map(|v| v.as_str().map(str::to_string).ok_or_else(|| bad(format!("'{key}' must be a list of strings")))).collect()
+}
+
+/// The `notes` of the long-term memory.
+fn notes(a: &Map<String, Value>) -> R<Vec<memory::Note>> {
+    let list = a.get("notes").cloned().unwrap_or(Value::Array(Vec::new()));
+    let notes: Vec<memory::Note> = serde_json::from_value(list).map_err(|e| bad(format!("bad memory notes: {e}")))?;
+    if notes.len() > memory::MAX_NOTES || notes.iter().any(|n| n.text.chars().count() > memory::MAX_NOTE_CHARS) {
+        return Err(OdfError::limit("too many or too long memory notes"));
+    }
+    Ok(notes)
+}
+
+/// Asks which notes of the long-term memory to change after the user wrote
+/// `said`. Nothing is left out: if it is too long, the job fails (see
+/// `too_long`) and the app sends fewer messages.
+fn ai_memory(a: &Map<String, Value>) -> R<Value> {
+    let ep = endpoint(a)?;
+    let model = str_arg(a, "model")?.to_string();
+    if a.get("allow_cloud").and_then(Value::as_bool).unwrap_or(false) {
+        return Err(bad("the memory is not sent to cloud models"));
+    }
+    let said = strings(a, "said", MAX_MESSAGES)?;
+    if said.is_empty() || said.iter().map(|s| s.chars().count()).sum::<usize>() > memory::MAX_SAID_CHARS {
+        return Err(OdfError::limit("too much or nothing to remember"));
+    }
+    let params = Params { whole: Whole::MessagesAndAnswer, format: Some(memory::schema()), ..chat_params(a)? };
+    let messages = memory::consolidation_messages(&notes(a)?, &said);
+    Ok(start_job(a, ep, model, messages, |ep, _| office_ai::check_whole(ep).map(|()| params)))
+}
+
+/// The notes after the changes in a finished `ai.memory` job's `answer`.
+fn memory_apply(a: &Map<String, Value>) -> R<Value> {
+    let now = a.get("now").and_then(Value::as_u64).unwrap_or(0);
+    let notes = memory::apply(&notes(a)?, str_arg(a, "answer")?, str_arg(a, "source")?, now).map_err(bad)?;
+    Ok(json!({ "notes": notes }))
 }
 
 /// Sends messages in the background, with the `params` for the model.

@@ -100,6 +100,11 @@ class AssistSettings extends ChangeNotifier {
   bool get saveChats => _store?.value('ai_save_chats') != false;
   set saveChats(bool on) => _set('ai_save_chats', on ? null : false);
 
+  /// Whether the AI chat learns notes about the user and uses them in later
+  /// chats. Change it with MemoryStore.setEnabled.
+  bool get aiMemory => _store?.value('ai_memory') == true;
+  set aiMemory(bool on) => _set('ai_memory', on ? true : null);
+
   String get aiUrl => _str('ai_url') ?? defaultOllamaUrl;
   set aiUrl(String url) => _set('ai_url', url == defaultOllamaUrl ? null : url);
 

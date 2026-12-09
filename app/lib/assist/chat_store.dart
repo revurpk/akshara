@@ -19,6 +19,7 @@ import '../core/paths.dart';
 import '../l10n/l10n.dart';
 import 'assist_settings.dart';
 import 'chat_files.dart';
+import 'memory.dart';
 import 'summary.dart';
 
 String chatTooLong() => t('The chat with its files is too long. Start a new chat or use smaller files.');
@@ -298,6 +299,7 @@ class ChatStore extends ChangeNotifier {
       _deleteFile(file);
       _sessions.remove(chat);
       chat._deleted = true;
+      MemoryStore.instance.chatDeleted(chat.id);
       if (identical(chat, _current)) _current = ChatSession._create();
     } finally {
       notifyListeners();
@@ -372,6 +374,7 @@ class ChatStore extends ChangeNotifier {
     final to = chat ?? _current;
     final s = AssistSettings.instance;
     if (to.busy || to._deleted || text.trim().isEmpty) return null;
+    MemoryStore.instance.userActive();
     final message = ChatMessage('user', text.trim(), files: files);
     final reply = ChatMessage('assistant', '');
     final model = s.aiModel;
@@ -391,6 +394,8 @@ class ChatStore extends ChangeNotifier {
         final r = core({
           'op': 'ai.chat', 'url': s.aiUrl, 'model': model, 'messages': history, //
           'options': s.aiOptions, 'allow_cloud': s.aiModelIsCloud,
+          // Empty for cloud models: the notes stay on this computer.
+          'memory': MemoryStore.instance.forChat,
           // A model would make up what Ollama leaves out of a file.
           'whole': history.any((m) => m.containsKey('files')),
         }) as Map<String, dynamic>;
@@ -489,6 +494,7 @@ class ChatStore extends ChangeNotifier {
     chat.revision++;
     _save(chat);
     notifyListeners();
+    MemoryStore.instance.chatsChanged();
   }
 
   /// Forgets what is in memory and reads the saved chats again, as a restart

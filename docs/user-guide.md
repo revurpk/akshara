@@ -578,6 +578,16 @@ sent until you choose it again.
   attach those again if the model should still know them. To keep nothing, turn off *Save chats on this
   computer* in *Voice and AI settings…*: the saved copies are deleted, and
   chats are forgotten when you close Akshara.
+- **Memory** (off by default): turn on *Remember things about me* in *Voice
+  and AI settings…* and the chat learns short notes about you, such as your
+  name, the languages you write in or how you like answers, and uses them in
+  later chats. It learns a few minutes after you stop chatting, only from the
+  messages you write from then on; answers and attached files are not used.
+  *What the AI remembers…* shows the notes: change, delete or pin them
+  (pinned notes are only changed by you), add your own, or *Forget
+  everything*. The notes are saved unencrypted in `memory.json` in Akshara's
+  settings folder and are never sent to cloud models. Small models make
+  mistakes, so look at the notes now and then.
 - If you close Akshara while an answer is being written, your message is
   kept but that answer is lost.
 - If several Akshara windows are running, each reads the saved chats once.
