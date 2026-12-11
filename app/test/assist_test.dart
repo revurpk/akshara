@@ -14,6 +14,7 @@ import 'package:akshara/assist/chat_store.dart';
 import 'package:akshara/assist/memory.dart';
 import 'package:akshara/assist/memory_help.dart';
 import 'package:akshara/assist/system_speech.dart';
+import 'package:akshara/assist/training_export.dart';
 import 'package:akshara/assist/voice_button.dart';
 import 'package:akshara/core/document.dart';
 import 'package:akshara/core/file_dialog.dart';
@@ -637,6 +638,67 @@ void main() {
       expect(memory.suggestions, isEmpty, reason: 'deleted with its chat');
       expect(memory.notes, hasLength(1));
     }, skip: skip);
+
+    test('chats are exported as training data, without asides, cut-off answers or files', () async {
+      await serve();
+      store.newChat();
+      await say('I teach mathematics');
+      store.addResult(store.current, 'Read @y.pdf', 'Page text', aside: true);
+      store.addResult(store.current, 'Summarise @x.pdf', 'Half a summ', aside: false, cutOff: true);
+      await say('Write a leave letter');
+      store.send('Summarise @cv.txt', files: [ChatFile(name: 'cv.txt', kind: ChatFileKind.text, text: 'Ravi Kumar')]);
+      await until(() => !store.current.busy);
+      await say('After the file');
+
+      final turns = trainingTurns(store.current);
+      expect(turns.map((m) => (m['role'], m['content'])), [('user', 'I teach mathematics'), ('assistant', 'ok'), ('user', 'Write a leave letter'), ('assistant', 'ok')]);
+      final data = trainingData([store.current], notes: ['Writes in Telugu']);
+      expect(data.examples, 2);
+      final lines = data.text.trim().split('\n').map((l) => jsonDecode(l) as Map<String, dynamic>).toList();
+      expect(lines.first['messages'], turns);
+      expect((lines.last['messages'] as List<dynamic>).last, {'role': 'assistant', 'content': '- Writes in Telugu'});
+      expect(trainingData(const []).text, isEmpty);
+
+      final modelfile = trainingModelfile('akshara-training.jsonl', 'test-model:latest');
+      expect(modelfile, startsWith('# Written by Akshara Office'));
+      for (final line in ['FROM test-model:latest', 'ADAPTER ./adapter.gguf', 'ollama create test-model-mine', 'akshara-training.jsonl']) {
+        expect(modelfile, contains(line), reason: line);
+      }
+      expect(trainingModelfile('x.jsonl', 'big:cloud', cloud: true), contains('FROM <the model you fine-tuned>'));
+
+      final dir = Directory.systemTemp.createTempSync('akshara-training');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final sep = Platform.pathSeparator;
+      File('${dir.path}${sep}mine.Modelfile').writeAsStringSync('FROM someone-elses-model\n');
+      final written = writeTrainingFiles('${dir.path}${sep}mine.jsonl', data.text, 'test-model');
+      expect(baseName(written.path), 'mine-2.Modelfile', reason: 'a Modelfile not written by Akshara is kept');
+      expect(File('${dir.path}${sep}mine.Modelfile').readAsStringSync(), 'FROM someone-elses-model\n');
+      expect(File('${dir.path}${sep}mine.jsonl').readAsStringSync(), data.text);
+      expect(baseName(writeTrainingFiles('${dir.path}${sep}mine.jsonl', data.text, 'test-model').path), 'mine-2.Modelfile', reason: 'its own is replaced');
+    }, skip: skip);
+
+    testWidgets('the export lists the chats with answers and can include the notes', (tester) async {
+      await tester.runAsync(() async {
+        await serve();
+        store.newChat();
+        await say('Write a poem');
+      });
+      memory.add('Writes in Telugu');
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => showTrainingExport(c), child: const Text('open'))))));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Export chats for fine-tuning'), findsOneWidget);
+      expect(find.text('Write a poem'), findsOneWidget);
+      expect(find.text('Also the notes the AI remembers'), findsOneWidget);
+      await tester.tap(find.text('Select none'));
+      await tester.pump();
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Export…')).onPressed, isNull);
+      await tester.tap(find.text('Also the notes the AI remembers'));
+      await tester.pump();
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Export…')).onPressed, isNotNull);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    }, skip: skip != null);
 
     testWidgets('the settings explain the memory before it is turned on', (tester) async {
       await tester.runAsync(serve);

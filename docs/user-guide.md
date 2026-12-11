@@ -580,6 +580,9 @@ sent until you choose it again.
   chats are forgotten when you close Akshara.
 - **Memory** (off by default): the chat can remember short notes about you
   between chats. See [AI memory](#ai-memory) below before you turn it on.
+- **Fine-tuning**: *Export chats for fine-tuning…* writes chats you choose
+  as training data for another program. See
+  [Exporting chats for fine-tuning](#exporting-chats-for-fine-tuning).
 - If you close Akshara while an answer is being written, your message is
   kept but that answer is lost.
 - If several Akshara windows are running, each reads the saved chats once.
@@ -677,6 +680,37 @@ you want remembered; reject suggestions about other people.
   notes; Akshara then asks whether to keep the notes for later or forget
   them.
 - To remove everything by hand, close Akshara and delete `memory.json`.
+
+### Exporting chats for fine-tuning
+
+Fine-tuning trains a model further on examples, so that it writes more like
+the answers you liked. Akshara does not train models: that needs a strong
+graphics card, the model's original (not quantized) weights and large
+downloads. It can write the training data for a program that does, such as
+Unsloth.
+
+1. In *Voice and AI settings…*, choose *Export chats for fine-tuning…*.
+2. Choose the chats, and whether the AI memory's notes should be included
+   too, then *Export…* and a file name (`.jsonl`).
+3. Akshara writes the JSONL file, one chat per line in the `messages`
+   format most fine-tuning programs read, and next to it a `.Modelfile`
+   with the steps that follow.
+4. Fine-tune the same model with LoRA in the other program, save the
+   adapter as `adapter.gguf` next to the Modelfile, run the
+   `ollama create …` command it names, and choose the new model in
+   Akshara.
+
+Only your messages and the answers you got are written: not the model's
+thinking, failed or cut-off answers, page text shown only to you, or
+anything from the first message with an attached file on (that answer
+depends on a file that is not in the data, and files can be written by
+someone else). The file is not encrypted and holds everything in the
+chosen chats.
+
+Fine-tuning is good at style and the kinds of documents you write, and poor
+at learning a few facts; keep those in the AI memory. Unlike the memory's
+notes, what a fine-tuned model learned cannot be seen or deleted: to undo
+it, go back to the original model. Check its answers before relying on it.
 
 ## Math
 

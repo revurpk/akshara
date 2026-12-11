@@ -19,6 +19,7 @@ import 'chat_store.dart';
 import 'memory.dart';
 import 'memory_dialog.dart';
 import 'memory_help.dart';
+import 'training_export.dart';
 import 'model_parameters.dart';
 import 'system_speech.dart';
 
@@ -691,6 +692,14 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
                     icon: const Icon(Icons.psychology_outlined, size: 18),
                     label: Text(t('Model parameters…')),
                     onPressed: () => showModelParameters(context),
+                  ),
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.model_training_outlined, size: 18),
+                    label: Text(t('Export chats for fine-tuning…')),
+                    onPressed: () => showTrainingExport(context),
                   ),
                 ),
                 SwitchListTile(
