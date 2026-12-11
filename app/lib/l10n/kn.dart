@@ -728,4 +728,6 @@ const Map<String, String> knStrings = {
   "Training data (JSON Lines)": "ತರಬೇತಿ ಡೇಟಾ (JSON Lines)",
   "The file could not be written": "ಫೈಲ್ ಬರೆಯಲಾಗಲಿಲ್ಲ",
   "Exported to {name}. Conversations: {n}.": "{name} ಗೆ ರಫ್ತು ಮಾಡಲಾಗಿದೆ. ಸಂಭಾಷಣೆಗಳು: {n}.",
+  "Experimental": "ಪ್ರಾಯೋಗಿಕ",
+  "Learn more about the AI memory": "AI ಮೆಮೊರಿ ಬಗ್ಗೆ ಇನ್ನಷ್ಟು ತಿಳಿಯಿರಿ",
 };

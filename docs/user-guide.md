@@ -595,8 +595,13 @@ The model's answers can be wrong; read them before you use them.
 The memory is **off** until you turn it on. Read this section first: it
 tells you what the memory keeps, where, and how to remove it. Akshara shows
 the same explanation, in English, when you turn on *Remember things about
-me* in *Voice and AI settings…*, and at any time under the ⓘ button in
-*What the AI remembers…*.
+me* in *Voice and AI settings…*, and at any time under *Learn more about
+the AI memory* there or the ⓘ button in *What the AI remembers…*.
+
+**Experimental.** The memory has had little testing, especially with small
+models and in languages other than English, and how it works may change in
+later versions. It may learn less than you expect, keep something you did
+not mean, or misunderstand you, so check the notes now and then.
 
 **What it does.** Without the memory, every chat starts knowing nothing
 about you. With it, the chat keeps up to 40 short notes about you, such as
@@ -636,6 +641,36 @@ to the model at the start of every new chat.
   out of date and that what you write now counts more.
 - If you send a message while it is learning, it stops and tries again
   later.
+
+**Why you may see no notes yet.** The memory keeps only lasting facts that
+you state about yourself. Most messages are requests ("write a leave
+letter", "add solutions to these exercises"): they say what you want done
+now, not who you are, so the model rightly keeps nothing, even after many
+chats. *What the AI remembers…* shows after each update how many messages
+were read and how many notes changed, so you can tell that it ran.
+
+**How to make it useful.**
+
+- Tell it about yourself once, plainly: "I teach an introductory
+  probability course at a community college, and I prefer answers in
+  Telugu script." Your name, work, languages and scripts, usual documents
+  and how long or formal you like answers help most.
+- Ask directly: "Remember that I sign my letters as Dr. Rao." To remove
+  something, say "Forget that I …" or delete the note.
+- Correct it when things change: "I no longer teach; I work as a translator
+  now."
+- Press *Learn now* instead of waiting, and check that the notes say what
+  you meant.
+- Write important notes yourself with *Add a note* and pin them: only you
+  change pinned notes, and this works even with models that learn badly.
+- If older chats hold such details, use *Learn from earlier chats* once,
+  then delete what is wrong or out of date.
+- Larger models decide better what to keep; with a small model, rely more
+  on notes you write yourself.
+- Keep the notes short and few: every new chat gets them, so a wrong note
+  steers every answer.
+- The memory is for facts. To make a model write more like the answers you
+  liked, see [Exporting chats for fine-tuning](#exporting-chats-for-fine-tuning).
 
 **What to be aware of.**
 

@@ -728,4 +728,6 @@ const Map<String, String> hiStrings = {
   "Training data (JSON Lines)": "प्रशिक्षण डेटा (JSON Lines)",
   "The file could not be written": "फ़ाइल लिखी नहीं जा सकी",
   "Exported to {name}. Conversations: {n}.": "{name} में निर्यात किया गया। बातचीत: {n}।",
+  "Experimental": "प्रायोगिक",
+  "Learn more about the AI memory": "AI मेमोरी के बारे में और जानें",
 };

@@ -728,4 +728,6 @@ const Map<String, String> orStrings = {
   "Training data (JSON Lines)": "ତାଲିମ ଡାଟା (JSON Lines)",
   "The file could not be written": "ଫାଇଲ ଲେଖାଯାଇପାରିଲା ନାହିଁ",
   "Exported to {name}. Conversations: {n}.": "{name}କୁ ରପ୍ତାନି ହେଲା। ବାର୍ତ୍ତାଳାପ: {n}।",
+  "Experimental": "ପରୀକ୍ଷାମୂଳକ",
+  "Learn more about the AI memory": "AI ମେମୋରୀ ବିଷୟରେ ଅଧିକ ଜାଣନ୍ତୁ",
 };

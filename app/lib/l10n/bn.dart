@@ -728,4 +728,6 @@ const Map<String, String> bnStrings = {
   "Training data (JSON Lines)": "প্রশিক্ষণ ডেটা (JSON Lines)",
   "The file could not be written": "ফাইলটি লেখা যায়নি",
   "Exported to {name}. Conversations: {n}.": "{name}-এ রপ্তানি হয়েছে। কথোপকথন: {n}।",
+  "Experimental": "পরীক্ষামূলক",
+  "Learn more about the AI memory": "AI মেমরি সম্পর্কে আরও জানুন",
 };

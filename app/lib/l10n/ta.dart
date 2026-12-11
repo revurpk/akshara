@@ -728,4 +728,6 @@ const Map<String, String> taStrings = {
   "Training data (JSON Lines)": "பயிற்சித் தரவு (JSON Lines)",
   "The file could not be written": "கோப்பை எழுத முடியவில்லை",
   "Exported to {name}. Conversations: {n}.": "{name}-க்கு ஏற்றுமதி செய்யப்பட்டது. உரையாடல்கள்: {n}.",
+  "Experimental": "சோதனை நிலை",
+  "Learn more about the AI memory": "AI நினைவகம் பற்றி மேலும் அறிக",
 };

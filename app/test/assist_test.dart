@@ -718,10 +718,21 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      expect(find.text('Experimental'), findsOneWidget);
+      // In the dialog on top, not the settings behind it.
+      Finder inDialog(String text) => find.descendant(of: find.byType(AlertDialog).last, matching: find.text(text));
+      await tap('Learn more about the AI memory');
+      for (final heading in ['Experimental', 'Why you may see no notes yet', 'How to make it useful', 'Files: What it does']) {
+        expect(inDialog(heading), findsOneWidget, reason: heading);
+      }
+      expect(find.textContaining('Remember that I sign my letters'), findsOneWidget);
+      await tap('Close');
+
       await tap('Remember things about me');
       expect(find.text('Turn on the AI memory?'), findsOneWidget);
-      for (final heading in ['What it does', 'How it can help', 'How it works', 'What to be aware of', 'How to see and clear it']) {
-        expect(find.text(heading), findsOneWidget, reason: heading);
+      expect(find.text('How to make it useful'), findsNothing, reason: 'only under Learn more');
+      for (final heading in ['Experimental', 'What it does', 'How it can help', 'How it works', 'What to be aware of', 'How to see and clear it']) {
+        expect(inDialog(heading), findsOneWidget, reason: heading);
       }
       expect(find.textContaining('memory.json'), findsOneWidget);
       expect(find.textContaining('never sent to cloud models'), findsOneWidget);

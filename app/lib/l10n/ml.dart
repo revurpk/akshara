@@ -728,4 +728,6 @@ const Map<String, String> mlStrings = {
   "Training data (JSON Lines)": "പരിശീലന ഡാറ്റ (JSON Lines)",
   "The file could not be written": "ഫയൽ എഴുതാനായില്ല",
   "Exported to {name}. Conversations: {n}.": "{name}-ലേക്ക് എക്സ്പോർട്ട് ചെയ്തു. സംഭാഷണങ്ങൾ: {n}.",
+  "Experimental": "പരീക്ഷണാത്മകം",
+  "Learn more about the AI memory": "AI മെമ്മറിയെക്കുറിച്ച് കൂടുതൽ അറിയുക",
 };

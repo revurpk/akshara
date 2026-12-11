@@ -728,4 +728,6 @@ const Map<String, String> teStrings = {
   "Training data (JSON Lines)": "శిక్షణ డేటా (JSON Lines)",
   "The file could not be written": "ఫైల్‌ను రాయలేకపోయాం",
   "Exported to {name}. Conversations: {n}.": "{name}కి ఎగుమతి చేయబడింది. సంభాషణలు: {n}.",
+  "Experimental": "ప్రయోగాత్మకం",
+  "Learn more about the AI memory": "AI మెమరీ గురించి మరింత తెలుసుకోండి",
 };

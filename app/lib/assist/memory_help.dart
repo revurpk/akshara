@@ -20,6 +20,13 @@ typedef _Section = ({String heading, List<String> paragraphs, List<String> point
 
 List<_Section> _memorySections() => [
       (
+        heading: 'Experimental',
+        paragraphs: [
+          'The AI memory is experimental. It has had little testing, especially with small models and in languages other than English, and how it works may change in later versions. It may learn less than you expect, keep something you did not mean, or misunderstand you, so check the notes now and then.',
+        ],
+        points: const [],
+      ),
+      (
         heading: 'What it does',
         paragraphs: [
           'Without the memory, the AI chat starts every chat knowing nothing about you. With the memory on, it keeps short notes about you, such as your name, the languages you write in, your work, the kinds of documents you write, how you like answers and your ongoing projects, and gives them to the model at the start of every new chat.',
@@ -63,6 +70,33 @@ List<_Section> _memorySections() => [
           'Voice and AI settings → What the AI remembers… lists every note. Change, delete or pin a note, add your own, or choose Forget everything.',
           'Turning the memory off stops learning and using the notes. You can then keep the notes for later or forget them.',
           'Deleting a chat does not delete notes already learned from it; delete those notes in What the AI remembers…',
+        ],
+      ),
+    ];
+
+/// How to get good notes: shown under Learn more, not before turning it on.
+List<_Section> _usefulSections() => [
+      (
+        heading: 'Why you may see no notes yet',
+        paragraphs: [
+          'The memory keeps only lasting facts that you state about yourself. Most chat messages are requests, such as "write a leave letter" or "add solutions to these exercises": they say what you want done now, not who you are, so the model rightly finds nothing to keep, and the notes stay empty even after many chats. After each update, What the AI remembers… shows how many messages were read and how many notes changed, so you can tell that it ran.',
+          'Chats from before you turned the memory on are not read, unless you choose Learn from earlier chats in What the AI remembers…',
+        ],
+        points: const [],
+      ),
+      (
+        heading: 'How to make it useful',
+        paragraphs: const [],
+        points: [
+          'Tell it about yourself once, plainly, in any chat. For example: "I teach an introductory probability course at a community college, and I prefer answers in Telugu script." Your name, your work, the languages and scripts you write in, the documents you usually write, and how long or formal you like answers are the most useful.',
+          'Ask directly: "Remember that I sign my letters as Dr. Rao." To remove something, say "Forget that I …", or delete the note.',
+          'Correct it when things change: "I no longer teach; I work as a translator now." The model updates or forgets the old note.',
+          'Then press Learn now in What the AI remembers… instead of waiting a few minutes, and check that the notes say what you meant.',
+          'Write the important notes yourself with Add a note, and pin them: pinned notes are only changed by you, and this works even with models that learn badly.',
+          'If your older chats include such details, use Learn from earlier chats once, then delete what is wrong or out of date.',
+          'Larger, more capable models decide better what is worth keeping. With a small model, expect missed or odd notes, and rely more on notes you write yourself.',
+          'Keep the notes short and few: they are given to the model in every new chat, so a wrong note steers every answer.',
+          'The memory is for facts. To make a model write more like the answers you liked, see Export chats for fine-tuning… in Voice and AI settings, which prepares data for training a model with another program.',
         ],
       ),
     ];
@@ -171,6 +205,7 @@ Future<void> showMemoryHelp(BuildContext context) => showDialog<void>(
         title: 'About the AI memory',
         sections: [
           ..._memorySections(),
+          ..._usefulSections(),
           for (final s in _fileSections()) (heading: '${'Files'}: ${s.heading}', paragraphs: s.paragraphs, points: s.points),
         ],
         actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text(t('Close')))],

@@ -704,7 +704,11 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(t('Remember things about me')),
+                  title: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [Text(t('Remember things about me')), const _ExperimentalLabel()],
+                  ),
                   subtitle: Text(
                     s.aiModelIsCloud
                         ? t('Not used with cloud models: the notes stay on this computer.')
@@ -712,6 +716,14 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
                   ),
                   value: s.aiMemory,
                   onChanged: _setMemory,
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.info_outline, size: 18),
+                    label: Text(t('Learn more about the AI memory')),
+                    onPressed: () => showMemoryHelp(context),
+                  ),
                 ),
                 if (s.aiMemory)
                   SwitchListTile(
@@ -746,6 +758,21 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
         ),
       ),
       actions: [FilledButton(onPressed: () => Navigator.pop(context), child: Text(t('Close')))],
+    );
+  }
+}
+
+/// Marks a feature that has had little testing and may change.
+class _ExperimentalLabel extends StatelessWidget {
+  const _ExperimentalLabel();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(color: scheme.tertiaryContainer, borderRadius: BorderRadius.circular(4)),
+      child: Text(t('Experimental'), style: Theme.of(context).textTheme.labelSmall?.copyWith(color: scheme.onTertiaryContainer)),
     );
   }
 }

@@ -728,4 +728,6 @@ const Map<String, String> saStrings = {
   "Training data (JSON Lines)": "प्रशिक्षणदत्तांशः (JSON Lines)",
   "The file could not be written": "सञ्चिका लेखितुं न शक्ता",
   "Exported to {name}. Conversations: {n}.": "{name} इत्यत्र निर्यातितम्। संवादाः: {n}।",
+  "Experimental": "प्रायोगिकम्",
+  "Learn more about the AI memory": "AI-स्मृतेः विषये अधिकं जानातु",
 };
