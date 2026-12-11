@@ -22,6 +22,9 @@
   `(cd third_party/teltools && cargo test)` to check upstream vectors.
 - UI strings go through `t('English text')`; add every new key to all
   tables in app/lib/l10n (test/l10n_test.dart enforces this).
+  Exception: the AI memory explanation (app/lib/assist/memory_help.dart)
+  stays in English for every user, at the maintainer's request, because
+  it is what users agree to and the translations have had little testing.
 - The app must not use the network or need admin rights; do not add
   plugins/packages that do. Only two exceptions, both opt-in: the AI chat
   talks to Ollama over HTTP on loopback only (office-ai refuses any other

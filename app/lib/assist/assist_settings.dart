@@ -105,6 +105,11 @@ class AssistSettings extends ChangeNotifier {
   bool get aiMemory => _store?.value('ai_memory') == true;
   set aiMemory(bool on) => _set('ai_memory', on ? true : null);
 
+  /// Whether the memory also reads files attached to chats; what it learns
+  /// from them waits for the user. Change it with MemoryStore.setFilesEnabled.
+  bool get aiMemoryFiles => _store?.value('ai_memory_files') == true;
+  set aiMemoryFiles(bool on) => _set('ai_memory_files', on ? true : null);
+
   String get aiUrl => _str('ai_url') ?? defaultOllamaUrl;
   set aiUrl(String url) => _set('ai_url', url == defaultOllamaUrl ? null : url);
 

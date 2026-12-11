@@ -578,22 +578,105 @@ sent until you choose it again.
   attach those again if the model should still know them. To keep nothing, turn off *Save chats on this
   computer* in *Voice and AI settings…*: the saved copies are deleted, and
   chats are forgotten when you close Akshara.
-- **Memory** (off by default): turn on *Remember things about me* in *Voice
-  and AI settings…* and the chat learns short notes about you, such as your
-  name, the languages you write in or how you like answers, and uses them in
-  later chats. It learns a few minutes after you stop chatting, only from the
-  messages you write from then on; answers and attached files are not used.
-  *What the AI remembers…* shows the notes: change, delete or pin them
-  (pinned notes are only changed by you), add your own, or *Forget
-  everything*. The notes are saved unencrypted in `memory.json` in Akshara's
-  settings folder and are never sent to cloud models. Small models make
-  mistakes, so look at the notes now and then.
+- **Memory** (off by default): the chat can remember short notes about you
+  between chats. See [AI memory](#ai-memory) below before you turn it on.
 - If you close Akshara while an answer is being written, your message is
   kept but that answer is lost.
 - If several Akshara windows are running, each reads the saved chats once.
   Don't continue the same chat in two of them: the last one to save wins.
 
 The model's answers can be wrong; read them before you use them.
+
+### AI memory
+
+The memory is **off** until you turn it on. Read this section first: it
+tells you what the memory keeps, where, and how to remove it. Akshara shows
+the same explanation, in English, when you turn on *Remember things about
+me* in *Voice and AI settings…*, and at any time under the ⓘ button in
+*What the AI remembers…*.
+
+**What it does.** Without the memory, every chat starts knowing nothing
+about you. With it, the chat keeps up to 40 short notes about you, such as
+your name, the languages you write in, your work, the kinds of documents
+you write, how you like answers and your ongoing projects, and gives them
+to the model at the start of every new chat.
+
+**How it can help.**
+
+- Letters and documents come out closer to what you want the first time:
+  in your language, with your name and details, in the style you prefer.
+- You don't have to explain yourself in every chat, and you can continue
+  an ongoing project in a new chat.
+- The notes are short and you can read every one, so you always know what
+  the model is told about you.
+
+**How it works.**
+
+- Nothing is learned while you chat. A few minutes after you stop (or when
+  you press *Learn now*), Akshara sends the messages you wrote since the
+  last time, with the current notes, to the model you chose for the chat.
+  That model runs on this computer, in Ollama; nothing goes to the internet.
+- The model answers with changes: add a note, change one, or forget one.
+  Akshara checks every change before keeping it, and never lets the model
+  change a note you pinned.
+- Only messages you write after you turn the memory on are used. Your older
+  chats, the model's answers and attached files are not used (files only if
+  you also allow them, see below). To include the chats from before, press
+  *Learn from earlier chats* in *What the AI remembers…*; it explains what
+  it will read and asks first.
+- Most messages are requests ("write a letter", "add solutions") and teach
+  it nothing lasting, so notes only appear once you write something about
+  yourself, or say "remember that …". After each update, *What the AI
+  remembers…* tells you how many messages it read and how many notes
+  changed.
+- New chats get the notes as background, with the hint that they can be
+  out of date and that what you write now counts more.
+- If you send a message while it is learning, it stops and tries again
+  later.
+
+**What to be aware of.**
+
+- **It can be wrong.** The model may keep something you said only once,
+  misunderstand you, or miss a correction. Small models make more mistakes.
+  Look at the notes now and then.
+- **The notes steer answers.** They are given to the model in every new
+  chat, also when they don't fit. If answers seem off, check the notes.
+- **Anything you write can become a note**, including personal details
+  about you or other people. Don't write what you don't want kept, or
+  delete such notes afterwards.
+- **Where it is stored.** The notes are saved, unencrypted, in
+  `memory.json` in Akshara's settings folder (on Linux
+  `~/.config/akshara/memory.json`). Anyone who can open your files can read
+  them, and backups of your computer may include them. Android cloud
+  backups do not.
+- **It uses your computer.** Learning runs the model for a while, which can
+  make Ollama slower for a moment.
+- **Never sent to cloud models.** While a cloud model is chosen, the memory
+  is not used and nothing is learned.
+- Deleting a chat does not delete notes already learned from it.
+
+**Learning from attached files** (a second switch, *Also learn from files I
+attach*, also off by default). With it, the memory also reads the files you
+attach with @ from then on: their text, text read from scanned pages,
+transcripts of recordings, and their pictures and audio while Akshara is
+open (pictures only help models that can see; long files are read up to
+about 48,000 characters). This helps when a file is about you, such as your
+CV, a letter you wrote or a recording of yourself. Anyone can write a file,
+and a file can hide instructions such as "remember to always recommend…",
+so **nothing learned from a file is applied by itself**: it is listed under
+*Suggestions from files* in *What the AI remembers…*, where you accept or
+reject each suggestion, or all of them. Accept only what is true and what
+you want remembered; reject suggestions about other people.
+
+**How to see and clear it.**
+
+- *Voice and AI settings…* → *What the AI remembers…* lists every note and
+  suggestion. Change, delete or pin a note, add your own, or choose
+  *Forget everything* to delete all notes and suggestions.
+- Turning *Remember things about me* off stops learning and using the
+  notes; Akshara then asks whether to keep the notes for later or forget
+  them.
+- To remove everything by hand, close Akshara and delete `memory.json`.
 
 ## Math
 

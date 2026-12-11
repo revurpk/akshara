@@ -18,6 +18,7 @@ import 'assist_settings.dart';
 import 'chat_store.dart';
 import 'memory.dart';
 import 'memory_dialog.dart';
+import 'memory_help.dart';
 import 'model_parameters.dart';
 import 'system_speech.dart';
 
@@ -416,6 +417,18 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
     }
   }
 
+  /// Explains the memory before it is turned on, and asks whether to keep
+  /// the notes when it is turned off.
+  Future<void> _setMemory(bool on) async {
+    final sure = on ? await confirmMemory(context) : await confirmMemoryOff(context);
+    if (sure) MemoryStore.instance.setEnabled(on);
+  }
+
+  Future<void> _setMemoryFiles(bool on) async {
+    final sure = !on || await confirmMemory(context, files: true);
+    if (sure) MemoryStore.instance.setFilesEnabled(on);
+  }
+
   Future<void> _setSaving(bool on) async {
     final store = ChatStore.instance;
     if (!on && store.hasSavedCopies) {
@@ -689,8 +702,16 @@ class _AssistSettingsDialogState extends State<_AssistSettingsDialog> {
                         : t('Learns short notes from the messages you write from now on and uses them in later chats. The notes are saved on this computer and are not encrypted.'),
                   ),
                   value: s.aiMemory,
-                  onChanged: MemoryStore.instance.setEnabled,
+                  onChanged: _setMemory,
                 ),
+                if (s.aiMemory)
+                  SwitchListTile(
+                    contentPadding: const EdgeInsetsDirectional.only(start: 16),
+                    title: Text(t('Also learn from files I attach')),
+                    subtitle: Text(t('Files, with their pictures and audio, can be written by anyone, so what is learned from them waits for you to accept it.')),
+                    value: s.aiMemoryFiles,
+                    onChanged: _setMemoryFiles,
+                  ),
                 if (s.aiMemory)
                   Align(
                     alignment: AlignmentDirectional.centerStart,

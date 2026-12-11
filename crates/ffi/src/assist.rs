@@ -78,6 +78,7 @@ pub fn dispatch(op: &str, a: &Map<String, Value>) -> Option<R<Value>> {
         "ai.summary" => ai_summary(a),
         "ai.memory" => ai_memory(a),
         "ai.memory_apply" => memory_apply(a),
+        "ai.memory_proposals" => memory_proposals(a),
         "ai.poll" => ai_poll(a),
         "ai.cancel" => ai_cancel(a),
         _ => return None,
@@ -424,21 +425,43 @@ fn notes(a: &Map<String, Value>) -> R<Vec<memory::Note>> {
 }
 
 /// Asks which notes of the long-term memory to change after the user wrote
-/// `said`. Nothing is left out: if it is too long, the job fails (see
-/// `too_long`) and the app sends fewer messages.
+/// `said`, or (with `file: {name, text, media?, part?, parts?}`) after
+/// reading a file. Nothing is left out: if it is too long, the job fails (see
+/// `too_long`) and the app sends less.
 fn ai_memory(a: &Map<String, Value>) -> R<Value> {
     let ep = endpoint(a)?;
     let model = str_arg(a, "model")?.to_string();
     if a.get("allow_cloud").and_then(Value::as_bool).unwrap_or(false) {
         return Err(bad("the memory is not sent to cloud models"));
     }
-    let said = strings(a, "said", MAX_MESSAGES)?;
-    if said.is_empty() || said.iter().map(|s| s.chars().count()).sum::<usize>() > memory::MAX_SAID_CHARS {
-        return Err(OdfError::limit("too much or nothing to remember"));
-    }
+    let notes = notes(a)?;
+    let messages = match a.get("file").filter(|v| !v.is_null()) {
+        Some(file) => {
+            let f = file.as_object().ok_or_else(|| bad("'file' must be an object"))?;
+            let (name, text) = (str_arg(f, "name")?, str_arg(f, "text")?);
+            let media = strings(f, "media", MAX_MESSAGES)?;
+            if text.chars().count() > memory::MAX_SAID_CHARS || media.iter().map(String::len).sum::<usize>() > MAX_CHAT_MEDIA {
+                return Err(OdfError::limit("the file is too long"));
+            }
+            let number = |key: &str| f.get(key).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).unwrap_or(1);
+            memory::file_messages(&notes, name, text, number("part"), number("parts"), media)
+        }
+        None => {
+            let said = strings(a, "said", MAX_MESSAGES)?;
+            if said.is_empty() || said.iter().map(|s| s.chars().count()).sum::<usize>() > memory::MAX_SAID_CHARS {
+                return Err(OdfError::limit("too much or nothing to remember"));
+            }
+            memory::consolidation_messages(&notes, &said)
+        }
+    };
     let params = Params { whole: Whole::MessagesAndAnswer, format: Some(memory::schema()), ..chat_params(a)? };
-    let messages = memory::consolidation_messages(&notes(a)?, &said);
     Ok(start_job(a, ep, model, messages, |ep, _| office_ai::check_whole(ep).map(|()| params)))
+}
+
+/// The changes in a finished `ai.memory` job's `answer` that would change
+/// the notes, for the user to accept or reject.
+fn memory_proposals(a: &Map<String, Value>) -> R<Value> {
+    Ok(json!({ "operations": memory::proposals(&notes(a)?, str_arg(a, "answer")?).map_err(bad)? }))
 }
 
 /// The notes after the changes in a finished `ai.memory` job's `answer`.
